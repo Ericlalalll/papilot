@@ -4,6 +4,10 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Embed `X-AppImage-*` desktop metadata and ELF `.upd_info` (`gh-releases-zsync`) in stable Linux AppImages, and publish companion `.AppImage.zsync` files alongside releases for AppImageUpdate, AppManager, and compatible managers. ([#521](https://github.com/PapilotAI/papilot/issues/521))
+
 ### Fixed
 
 - An idle Papilot with a paper open no longer runs Git and walks the paper folder every few seconds: the server now watches the open paper's folder and snapshots it only after files change (at most once every 5 s), and edits saved by another editor, `git pull` or an agent reach the PDF preview, the Git panel and the diff without waiting for the next 5-second poll.
