@@ -99,6 +99,11 @@ async function setup() {
   };
 }
 
+test('the npm package used by desktop and VS Code includes the project search module', () => {
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.ok(pkg.files.includes('src/project-search.ts'));
+});
+
 test('project source search finds literal LaTeX across saved files, excluding ignored, binary and linked content', async () => {
   const f = await setup();
   try {
