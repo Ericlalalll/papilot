@@ -6,6 +6,7 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ### Added
 
+- Search saved LaTeX sources across the project with `⌘⇧F` / `Ctrl+Shift+F` and open a match directly in the **Source** editor.
 - Embed `X-AppImage-*` desktop metadata and ELF `.upd_info` (`gh-releases-zsync`) in stable Linux AppImages, and publish companion `.AppImage.zsync` files alongside releases for AppImageUpdate, AppManager, and compatible managers. ([#521](https://github.com/PapilotAI/papilot/issues/521))
 
 ### Fixed

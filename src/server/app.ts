@@ -62,7 +62,7 @@ import { attachmentIds } from './attachments.ts';
 import { parseBrowserResources } from './browser-resources.ts';
 import { PaperImports, openFolder } from './imports.ts';
 import { DocumentSync, MARKDOWN_FILE, documentAssetPath } from './documents.ts';
-import { checkDocument, chooseDocument, createRepositoryFolder, deleteRepositoryEntry, noteDocumentFilter, readRepositoryRawFile, renameRepositoryEntry, repositoryFiles, repositoryFolders, revealRepositoryPath, uploadRepositoryFiles } from './repository-files.ts';
+import { checkDocument, chooseDocument, createRepositoryFolder, deleteRepositoryEntry, noteDocumentFilter, readRepositoryRawFile, renameRepositoryEntry, repositoryFiles, repositoryFolders, revealRepositoryPath, searchRepositoryFiles, uploadRepositoryFiles } from './repository-files.ts';
 import { PaperCreations } from './create-paper.ts';
 import { Universe } from './universe.ts';
 import { DATA, pageViewDir } from './paths.ts';
@@ -2102,6 +2102,15 @@ export async function buildApp(options: AppOptions) {
     return { document: document ?? null, files: await repositoryFiles(project.path, document), folders };
   };
   app.get<{ Params: { id: string } }>('/api/projects/:id/files', project(), async request => listProjectFiles(request.params.id));
+  app.post<{ Params: { id: string }; Body: { query?: unknown; caseSensitive?: unknown } }>('/api/projects/:id/files/search', project(), async (request, reply) => {
+    // A new query can cancel the response after the POST body has been read.
+    const controller = new AbortController();
+    const closed = () => controller.abort();
+    reply.raw.once('close', closed);
+    try {
+      return await searchRepositoryFiles(store.project(request.params.id).path, request.body?.query, request.body?.caseSensitive, controller.signal);
+    } finally { reply.raw.off('close', closed); }
+  });
   app.register(async uploads => {
     await uploads.register(multipart, { preservePath: true, limits: { fileSize: Infinity, files: Infinity, parts: Infinity, fields: 0 } });
     uploads.post<{ Params: { id: string }; Querystring: { dir?: string } }>('/api/projects/:id/files/upload', project(), async (request, reply) => {

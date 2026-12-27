@@ -114,6 +114,9 @@ import type { BrowserDownloadRecord, ProjectBrowserSnapshot } from '../../deskto
 import type { BrowserControlSnapshot, BrowserPendingDialog } from '../../desktop/browser/protocol.ts';
 import { POPOUT_VISIBILITY, focusedDocument, popoutFocused, popoutVisible } from './popout-window.ts';
 import { RepositoryFilesMenu } from './repository-files.tsx';
+import { ProjectSearch } from './project-search.tsx';
+import type { ProjectSearchHit } from '../shared.ts';
+import { isMacPlatform } from './composer-dispatch.ts';
 import { OverleafLinkDialog, OverleafPanel, OverleafRow } from './overleaf.tsx';
 import { WelcomeHome } from './welcome-home.tsx';
 import { OnboardingWizard } from './onboarding-wizard.tsx';
@@ -2347,9 +2350,9 @@ function App() {
     setManuscript(current => current.projectId === projectId && current.data ? { ...current, data: { ...current.data, git: status } } : current);
   };
   const manuscriptData = manuscript.projectId === project?.id ? manuscript : { data: null, error: '' };
-  const [openFile, setOpenFile] = useState<{ file: string; line?: number } | null>(null), [editingFile, setEditingFile] = useState<string | null>(null);
-  function openRepositoryFile(file: string, line?: number) {
-    setSelected(''); setPage('manuscript'); setSidebar(false); setOpenFile({ file, line });
+  const [openFile, setOpenFile] = useState<{ file: string; line?: number; hit?: ProjectSearchHit } | null>(null), [editingFile, setEditingFile] = useState<string | null>(null);
+  function openRepositoryFile(file: string, line?: number, hit?: ProjectSearchHit) {
+    setSelected(''); setPage('manuscript'); setSidebar(false); setOpenFile({ file, line, hit });
   }
   async function compileDocument(file: string) {
     if (!project) return;
@@ -2892,7 +2895,7 @@ function App() {
   // A file picked in the Manuscript row's file menu opens in the source tab.
   useEffect(() => {
     if (!openFile || !project) return;
-    manuscriptSource.openFile(openFile.file, openFile.line); showManuscriptPanel('source'); setOpenFile(null);
+    manuscriptSource.openFile(openFile.file, openFile.line, openFile.hit); showManuscriptPanel('source'); setOpenFile(null);
   }, [openFile, project?.id]);
   useEffect(() => { setEditingFile(manuscriptSource.tab?.file || null); }, [manuscriptSource.tab?.file]);
   // New task's notes show on the manuscript's PDF, which comes back for them.
@@ -3540,6 +3543,39 @@ function App() {
   const repositoryFiles = project && gitAvailable && !project.origin
     ? <RepositoryFilesMenu key={project.id} api={api} projectId={project.id} version={`${manuscriptData.data?.build?.tree}:${manuscriptData.data?.build?.document}`} shownDocument={manuscriptData.data?.build?.document ?? manuscriptData.data?.document} editing={manuscriptOpen ? editingFile : null} canReveal={!isPlayground && (nativeFolders || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname))} onOpen={openRepositoryFile} onCompile={compileDocument} onChanged={() => window.dispatchEvent(new Event('papilot:manuscript'))}/>
     : null;
+  const canSearch = Boolean(repositoryFiles) && !isPlayground && !onboardingOpen;
+  const [projectSearch, setProjectSearch] = useState(false);
+  useEffect(() => { setProjectSearch(false); }, [project?.id]);
+  useEffect(() => {
+    if (!canSearch) return;
+    const handleSearch = (event: KeyboardEvent) => {
+      if (event.type !== 'keydown' || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229
+        || !event.shiftKey || event.altKey || !(isMacPlatform() ? event.metaKey : event.ctrlKey) || event.key.toLowerCase() !== 'f') return;
+      if (shortcutState.current.modalOpen || shortcutState.current.connectGated || document.querySelector('dialog[open], .modal-backdrop')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (narrow) setSidebar(true);
+      else setSidebarVisible(true);
+      setProjectSearch(true);
+      requestAnimationFrame(() => {
+        const field = sidebarRef.current?.querySelector<HTMLInputElement>('.project-search input');
+        field?.focus();
+        field?.select();
+      });
+    };
+    const forwarded = (event: Event) => handleSearch((event as CustomEvent<KeyboardEvent>).detail);
+    window.addEventListener('keydown', handleSearch, true);
+    window.addEventListener(WORKSPACE_KEY_EVENT, forwarded);
+    return () => {
+      window.removeEventListener('keydown', handleSearch, true);
+      window.removeEventListener(WORKSPACE_KEY_EVENT, forwarded);
+    };
+  }, [canSearch, narrow]);
+  const searchToggle = canSearch && <span className="project-search-anchor">
+    <button type="button" className="icon-button project-search-toggle" aria-label={t('Search project files')} aria-expanded={projectSearch}
+      title={t('Search project files') + (isMacPlatform() ? ' (⌘⇧F)' : ' (Ctrl+Shift+F)')} aria-keyshortcuts={isMacPlatform() ? 'Meta+Shift+F' : 'Control+Shift+F'}
+      onClick={() => setProjectSearch(open => !open)}><Icon name="search" size={16}/></button>
+  </span>;
   const buildProblemCount = shownManuscript?.build?.problems
     ? shownManuscript.build.problems.errors + shownManuscript.build.problems.warnings
     : 0;
@@ -3715,6 +3751,7 @@ function App() {
     onShowTaskReview: () => { showReview(); },
     onTogglePinTask: row => { void pinTask(row); },
     onRenameTask: row => {
+      setProjectSearch(false);
       setTaskSearch('');
       setShowArchived(Boolean(row.archivedAt));
       setSidebarVisible(true);
@@ -3788,7 +3825,7 @@ function App() {
               { label: t('Import or open'), icon: 'download', select: importProject },
               ...((canSyncOverleaf || overleafSync) ? [{ label: overleafSync ? t('Overleaf sync…') : t('Sync with Overleaf…'), icon: <BrandIcon name="overleaf" size={16}/>, divider: true, select: () => setOverleafOpen(true) }] : []),
             ]}><span className="project-switcher-name">{project.name}</span><Icon name="chevronDown" size={13}/></ActionMenu>}
-          {repositoryFiles}
+          {repositoryFiles}{searchToggle}
         </div>}
       </> : <div className="sidebar-header">
         {state?.projects.length && project ? state.singlePaper ? <button type="button" className="project-switcher single-paper-title" aria-label={t('Edit {name}', { name: project.name })} onClick={() => setEditingPaper(project)}><span className="project-switcher-name">{project.name}</span><Icon name="pen" size={13}/></button>
@@ -3799,9 +3836,12 @@ function App() {
             ...((canSyncOverleaf || overleafSync) ? [{ label: overleafSync ? t('Overleaf sync…') : t('Sync with Overleaf…'), icon: <BrandIcon name="overleaf" size={16}/>, divider: true, select: () => setOverleafOpen(true) }] : []),
           ]}><span className="project-switcher-name">{project.name}</span><Icon name="chevronDown" size={13}/></ActionMenu>
           : !state?.singlePaper && <button className="add-project" disabled={!state} onClick={importProject}><Icon name="download" size={16}/>{t('Import or open')}</button>}
-        {repositoryFiles}
+        {repositoryFiles}{searchToggle}
         <button className="icon-button" aria-label={t('Hide task list')} title={t('Hide task list')} onClick={hideSidebar}><Icon name={narrow ? 'close' : 'sidebar'} size={18}/></button>
       </div>}
+      {project && canSearch && projectSearch ? <ProjectSearch key={project.id} api={api} projectId={project.id} version={paperRevision} dirty={manuscriptSource.tab?.dirty}
+        onOpen={hit => openRepositoryFile(hit.file, hit.line, hit)}
+        onClose={() => { setProjectSearch(false); sidebarRef.current?.querySelector<HTMLButtonElement>('.project-search-toggle')?.focus(); }}/> : <>
       <div className="sidebar-actions">
         {project && <>
           <button data-notes-home="manuscript" aria-label={t('Manuscript')} aria-description={countDescription} className={'nav-link manuscript-link' + (manuscriptOpen ? ' active' : '')} aria-current={manuscriptOpen ? 'page' : undefined} title={t('Switch tasks and manuscript') + ' (' + workspaceShortcutLabel + ')'} aria-keyshortcuts={workspaceModifier + '+`'} onClick={() => void switchWorkspace('')}><Icon name={project.origin ? 'paper' : 'pdf'} size={16}/><span className="nav-label">{t('Manuscript')}</span>{manuscriptCount}</button>
@@ -3858,6 +3898,7 @@ function App() {
           </div>
         </div>;
       }) : <div className="task-list-empty" role="status">{searchTerms.length ? t('No matching tasks') : showArchived ? t('No archived tasks') : t('No tasks yet')}</div>}</nav>
+      </>}
       <div className="sidebar-status">
         {state && (!online || running > 0) && <div className={'host-status' + (online ? '' : ' reconnecting')} role="status" title={online ? t('Connected') : t('Reconnecting')}>
           <span className={'connection-dot' + (online ? ' connected' : '')} aria-hidden="true"/>

@@ -28,6 +28,8 @@ const ORIGINAL = `\\section{Introduction}\nAn opening paragraph that sets the sc
 fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
 fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n\\end{document}\n');
 fs.writeFileSync(intro, ORIGINAL);
+fs.writeFileSync(path.join(root, 'appendix.tex'), '\\section{Appendix}\nSee this result. \\label{sec:Appendix}\n');
+fs.writeFileSync(path.join(root, 'sections/proof.tex'), '\\section{Proof}\\label{sec:Proof}\n');
 fs.writeFileSync(path.join(root, longName), '% stray null byte\0\n');
 git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@localhost');
 git('add', '.'); git('commit', '-qm', 'Paper');
@@ -97,6 +99,33 @@ try {
       .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
   });
   const flashed = () => page.evaluate(() => (window.flashedLines || []).join('\n'));
+
+  // Search unopened files literally, then select just the match in its source.
+  const projectSearch = page.locator('.project-search'), query = projectSearch.locator('input[type=search]');
+  await page.locator('.project-search-toggle').click();
+  await expect(query).toBeFocused();
+  await query.fill('\\LABEL{sec:');
+  const hits = projectSearch.locator('.project-search-hit');
+  await expect(hits).toHaveCount(2);
+  for (const file of ['appendix.tex', 'sections/proof.tex'])
+    await expect(projectSearch.locator('.project-search-file').filter({ hasText: file })).toBeVisible();
+  const appendix = hits.filter({ hasText: '\\label{sec:Appendix}' });
+  await expect(appendix).toContainText('2');
+  await appendix.click();
+  await expect(tabs.getByRole('tab', { name: 'appendix.tex' })).toHaveAttribute('aria-selected', 'true');
+  await expect(field).toBeFocused();
+  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe('\\label{sec:');
+  await expect(appendix).toBeVisible();
+  await shot('project-search');
+  await projectSearch.locator('.project-search-close').click();
+  await field.press('ControlOrMeta+f');
+  await expect(panel.locator('.cm-search input[name=search]')).toBeFocused();
+  await expect(query).toBeHidden();
+  await page.keyboard.press('Escape');
+  await field.press('ControlOrMeta+Shift+f');
+  await expect(query).toBeFocused();
+  await projectSearch.locator('.project-search-close').click();
+  await close.click();
 
   // A non-UTF-8 comment can compile successfully but prevents opening the source.
   fs.writeFileSync(intro, Buffer.concat([Buffer.from('% café\n', 'latin1'), Buffer.from(ORIGINAL)]));
