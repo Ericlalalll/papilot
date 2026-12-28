@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { PdfDocument } from '../engine/src/render/pdf.ts';
 import { chromium, expect } from './playwright.mjs';
 import { selectOption } from './select.mjs';
 
@@ -26,9 +27,18 @@ const git = (...args) => execFileSync('git', args, { cwd: root, stdio: ['ignore'
 const FILLER = Array.from({ length: 10 }, (_, index) => `Filler sentence ${index + 1} keeps the changes apart.`).join('\n');
 const ORIGINAL = `\\section{Introduction}\nAn opening paragraph that sets the scene.\nIt has a second line of prose.\n\nA separate paragraph about pelicans.\nPelicans glide over the water.\n\n${FILLER}\n\nA closing paragraph.\n`;
 fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
-fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n\\end{document}\n');
+fs.writeFileSync(path.join(root, 'main.tex'), String.raw`\documentclass{article}
+\begin{document}
+\input{sections/intro}
+
+$\Bigg\langle x \Bigg\rangle$\qquad $A\Bigg\rangle{\scriptscriptstyle i}$
+
+Water H$_2$O and carbon CO$_2$ here.\\
+\raisebox{-4pt}{\Huge F}irst 1\textsuperscript{st} $x_i$
+\end{document}
+`);
 fs.writeFileSync(intro, ORIGINAL);
-fs.writeFileSync(path.join(root, 'appendix.tex'), '\\section{Appendix}\nSee this result. \\label{sec:Appendix}\n');
+fs.writeFileSync(path.join(root, 'appendix.tex'), '\\section{Appendix}\nSee this result. \\label{sec:Appendix} \\label{sec:appendix}\n');
 fs.writeFileSync(path.join(root, 'sections/proof.tex'), '\\section{Proof}\\label{sec:Proof}\n');
 fs.writeFileSync(path.join(root, longName), '% stray null byte\0\n');
 git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@localhost');
@@ -69,11 +79,84 @@ const settle = async () => {
 };
 
 try {
-  assert.equal((await settle()).status, 'ready');
+  const initial = await settle();
+  assert.equal(initial.status, 'ready');
   await page.addInitScript(() => { localStorage.setItem('papilot:project', 'paper'); localStorage.setItem('papilot:language', 'en'); });
   await page.goto(origin);
   const word = text => page.locator('.pdf-view .textLayer span', { hasText: text }).first();
   await expect(word('pelicans')).toBeVisible({ timeout: 60000 });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.locator('.pdf-container').focus();
+  const layer = page.locator('.pdf-view .textLayer').first();
+  const checkCopy = async expected => {
+    assert.equal(await page.evaluate(() => document.getSelection().toString()), expected);
+    await page.keyboard.press('ControlOrMeta+c');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+  };
+  // Hit-test the printed letters independently of their selection spans.
+  // The small i after the closing delimiter must not shrink the span over A.
+  const pdf = new PdfDocument(manuscripts.pdf('paper', initial.key));
+  try {
+    const sheet = pdf.page(0), frame = await layer.boundingBox();
+    const printed = (formula, letter, fraction = 0.5) => {
+      const line = sheet.lines.find(line => formula.test(line.text));
+      const [left, top, right, bottom] = line.chars.find(char => char.text === letter).rect;
+      return { x: frame.x + (left + right) / 2 * frame.width / sheet.width, y: frame.y + (top + (bottom - top) * fraction) * frame.height / sheet.height };
+    };
+    for (const [formula, letter, fraction] of [[/^\S+x\S+/, 'x', 0.5], [/^A\S+i/, 'A', 0.1]]) {
+      const hit = await word(formula).evaluate((span, { x, y }) => document.elementFromPoint(x, y) === span, printed(formula, letter, fraction));
+      assert.ok(hit, `the selection span covers the printed ${letter} beside a large delimiter`);
+    }
+    for (const [line, expected] of [[/^Water/, 'H2O'], [/^First/, 'First']]) {
+      const { x, y } = printed(line, expected[0]);
+      await page.mouse.dblclick(x, y);
+      await checkCopy(expected);
+    }
+  } finally { pdf.close(); }
+
+  const sentence = 'Water H2O and carbon CO2 here.';
+  for (const [first, last, expected] of [['Water', 'here.', sentence], ['First', 'xi', 'First 1st xi']]) {
+    await layer.evaluate((layer, [first, last]) => {
+      const spans = [...layer.querySelectorAll('span')];
+      const node = text => spans.find(span => span.textContent.trim() === text).firstChild;
+      const selection = document.getSelection(), end = node(last);
+      selection.setBaseAndExtent(node(first), 0, end, end.length);
+    }, [first, last]);
+    await checkCopy(expected);
+  }
+  await page.evaluate(() => document.getSelection().removeAllRanges());
+
+  // Touch selection builds the saved quote from the words under the handles.
+  const touch = await page.context().newCDPSession(page);
+  await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const middle = async text => {
+    const box = await word(text).boundingBox();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [await middle(/^Water\s*$/)] });
+  await expect(page.locator('.select-handle')).toHaveCount(2);
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [await middle(/^here\.$/)] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await shot('script-selection');
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
+  const touchNote = page.getByRole('textbox', { name: 'Edit note 1', exact: true });
+  await touchNote.fill('Check these formulas.');
+  await touchNote.press('Escape');
+  await expect.poll(() => store.annotations('paper')[0]?.quote).toBe(sentence);
+  await touch.detach();
+  await page.getByRole('toolbar', { name: 'Marking tools' }).getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect.poll(() => store.annotations('paper')).toEqual([]);
+
+  await page.getByRole('button', { name: 'Find in PDF', exact: true }).click();
+  const search = page.getByRole('textbox', { name: 'Search the PDF' });
+  const highlights = page.locator('.pdf-view .textLayer .highlight.selected');
+  for (const query of ['CO2', '1st', 'First', 'xi', 'H2O']) {
+    await search.fill(query);
+    await expect.poll(async () => (await highlights.allTextContents()).join('')).toBe(query);
+  }
+  await shot('script-match');
+  await search.press('Escape');
+
   // The zoom chip keeps one width across percentages, so the toolbar holds still.
   // (The toolbar shows the chip only when there is room for it.)
   const viewport = page.viewportSize();
@@ -100,32 +183,77 @@ try {
   });
   const flashed = () => page.evaluate(() => (window.flashedLines || []).join('\n'));
 
-  // Search unopened files literally, then select just the match in its source.
+  // The palette searches unopened files, including literal TeX commands.
+  const paletteInput = page.locator('.command-palette-input');
   const projectSearch = page.locator('.project-search'), query = projectSearch.locator('input[type=search]');
-  await page.locator('.project-search-toggle').click();
-  await expect(query).toBeFocused();
-  await query.fill('\\LABEL{sec:');
   const hits = projectSearch.locator('.project-search-hit');
-  await expect(hits).toHaveCount(2);
+  await page.keyboard.press('ControlOrMeta+k');
+  await paletteInput.fill('Search project files');
+  await page.locator('.command-palette-item').filter({ hasText: 'Search project files' }).click();
+  await expect(query).toBeFocused();
+  await expect(projectSearch.getByRole('status')).toContainText('Unsaved changes are not searched.');
+  await query.fill('\\label{sec:');
+  await expect(hits).toHaveCount(3);
   for (const file of ['appendix.tex', 'sections/proof.tex'])
     await expect(projectSearch.locator('.project-search-file').filter({ hasText: file })).toBeVisible();
-  const appendix = hits.filter({ hasText: '\\label{sec:Appendix}' });
-  await expect(appendix).toContainText('2');
-  await appendix.click();
-  await expect(tabs.getByRole('tab', { name: 'appendix.tex' })).toHaveAttribute('aria-selected', 'true');
-  await expect(field).toBeFocused();
-  await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe('\\label{sec:');
-  await expect(appendix).toBeVisible();
   await shot('project-search');
+
+  // Keep the previous rows visible until the case-sensitive search returns.
+  const searchRoute = '**/api/projects/paper/files/search', heldSearch = Promise.withResolvers();
+  await page.route(searchRoute, async route => { await heldSearch.promise; await route.continue(); }, { times: 1 });
+  const upper = '\\label{sec:Appendix}', lower = '\\label{sec:appendix}';
+  try {
+    await Promise.all([page.waitForRequest(searchRoute), query.fill(upper)]);
+    await expect(hits).toHaveCount(3);
+    await expect(hits.first()).toBeVisible();
+    await query.press('Enter');
+    await expect(query).toBeFocused();
+  } finally { heldSearch.resolve(); }
+  await expect(hits).toHaveCount(1);
+
+  // The same line has two distinct matches for the lowercase query.
+  await query.fill(lower);
+  await expect(hits).toHaveCount(2);
+  const selectedSource = async value => {
+    await expect(projectSearch).toBeHidden();
+    await expect(tabs.getByRole('tab', { name: 'appendix.tex' })).toHaveAttribute('aria-selected', 'true');
+    await expect(field).toBeFocused();
+    await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe(value);
+  };
+  await hits.first().click();
+  await selectedSource(upper);
+  await field.press('ControlOrMeta+Shift+f');
+  await expect(query).toHaveValue(lower);
+  await expect(hits.first()).toHaveAttribute('aria-selected', 'true');
+  await query.press('ArrowDown');
+  await expect(hits.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await selectedSource(lower);
+  await field.press('ControlOrMeta+Shift+f');
+  await expect(hits.nth(1)).toHaveAttribute('aria-selected', 'true');
   await projectSearch.locator('.project-search-close').click();
   await field.press('ControlOrMeta+f');
   await expect(panel.locator('.cm-search input[name=search]')).toBeFocused();
   await expect(query).toBeHidden();
   await page.keyboard.press('Escape');
-  await field.press('ControlOrMeta+Shift+f');
-  await expect(query).toBeFocused();
-  await projectSearch.locator('.project-search-close').click();
   await close.click();
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await paletteInput.fill('%\\label{sec:Proof}');
+  await expect(query).toHaveValue('\\label{sec:Proof}');
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText('\\label{sec:Proof}');
+  await projectSearch.locator('.project-search-close').click();
+  const fileMenu = page.locator('.sidebar').getByRole('button', { name: /^Files/ });
+  await fileMenu.click();
+  await page.locator('.repo-search-button').click();
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('\\label{sec:Proof}');
+  await query.fill('');
+  await query.press('Backspace');
+  await expect(paletteInput).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(paletteInput).toBeHidden();
 
   // A non-UTF-8 comment can compile successfully but prevents opening the source.
   fs.writeFileSync(intro, Buffer.concat([Buffer.from('% café\n', 'latin1'), Buffer.from(ORIGINAL)]));
@@ -137,7 +265,6 @@ try {
   await shot('encoding-error');
   await close.click();
 
-  const fileMenu = page.locator('.sidebar').getByRole('button', { name: /^Files/ });
   await fileMenu.click();
   const files = page.getByRole('list', { name: 'Repository files' });
   const sections = files.getByRole('button', { name: 'sections', exact: true });
@@ -389,10 +516,13 @@ try {
   // A selected task with notes must stay readable beside an open file tab.
   await page.getByRole('separator', { name: 'Resize side panels', exact: true }).press('End');
   await rail.getByRole('button', { name: 'Sticky note', exact: true }).click();
-  await page.locator('.point-capture').first().click({ position: { x: 100, y: 100 } });
+  await word('H2O').scrollIntoViewIfNeeded();
+  const water = await word('H2O').boundingBox();
+  await page.mouse.click(water.x + water.width / 4, water.y + water.height / 2);
   const note = page.getByRole('dialog', { name: 'PDF note 1', exact: true });
   await note.getByRole('textbox').fill('Explain the change.');
   await note.getByRole('textbox').press('Enter');
+  await expect.poll(() => store.annotations('paper')[0]?.quote).toBe('Water ‸ H2O and carbon CO2 here.');
   await page.keyboard.press('Escape');
   const removeAll = page.getByRole('button', { name: 'Remove all from task', exact: true });
   await expect(removeAll).toBeVisible();
@@ -429,7 +559,7 @@ try {
   await page.keyboard.press('ControlOrMeta+s');
   await expect.poll(() => fs.readFileSync(intro, 'utf8')).toMatch(/rewritten/);
   await compiled();
-  await page.getByRole('button', { name: 'Changes', exact: true }).click();
+  await page.getByRole('button', { name: 'Uncommitted', exact: true }).click();
   const viewer = page.frameLocator('.review-frame');
   const rewritten = viewer.locator('article.change', { hasText: 'rewritten' }), heronsChange = viewer.locator('article.change', { hasText: 'herons' }).first();
   await expect(rewritten).toBeVisible({ timeout: 90000 });

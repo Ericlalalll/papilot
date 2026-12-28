@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectSearchHit, ProjectSearchResult } from '../shared.ts';
 import { PROJECT_QUERY_LIMIT } from '../project-search.ts';
 import { Icon } from './icons.tsx';
@@ -7,90 +7,142 @@ import './project-search.css';
 
 type Api = <T>(route: string, body: unknown, signal: AbortSignal) => Promise<T>;
 
-export function ProjectSearch({ api, projectId, version, dirty, onOpen, onClose }: {
+// Only remember the query and location. Reopen against the files on disk.
+export interface ProjectSearchPlace {
+  query: string;
+  selected?: string;
+}
+
+function locationOf(hit: ProjectSearchHit) {
+  return JSON.stringify([hit.file, hit.line, hit.column]);
+}
+
+export function ProjectSearch({ api, projectId, projectName, version, initial, remember, onOpen, onBack, onClose }: {
   api: Api;
   projectId: string;
+  projectName: string;
   version?: number;
-  dirty?: boolean;
+  initial?: ProjectSearchPlace;
+  remember: (place: ProjectSearchPlace) => void;
   onOpen: (hit: ProjectSearchHit) => void;
+  onBack: () => void;
   onClose: () => void;
 }) {
-  const id = useId(), input = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState(''), [caseSensitive, setCaseSensitive] = useState(false);
+  const id = useId(), input = useRef<HTMLInputElement>(null), activeRow = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState(initial ?? { query: '' });
+  const { query, selected } = place;
+  const caseSensitive = /\p{Lu}/u.test(query);
   const [retry, setRetry] = useState(0);
-  const [current, setCurrent] = useState<ProjectSearchHit | null>(null);
-  const [result, setResult] = useState<ProjectSearchResult | 'error' | null>(null);
+  const [result, setResult] = useState<{
+    query: string; version?: number; retry: number; data: ProjectSearchResult | 'error';
+  }>();
+  // Keep the last list visible while typing, but never navigate to a stale hit.
+  const pending = !!query && (result?.query !== query || result.version !== version || result.retry !== retry);
+  const data = query ? result?.data : undefined;
+  const hits = data && data !== 'error' ? data.hits : undefined;
+
   useEffect(() => {
-    setResult(null);
-    setCurrent(null);
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+
+  useEffect(() => {
     if (!query) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
         const data = await api<ProjectSearchResult>('/projects/' + encodeURIComponent(projectId) + '/files/search', { query, caseSensitive }, controller.signal);
-        if (!controller.signal.aborted) setResult(data);
+        if (!controller.signal.aborted) setResult({ query, version, retry, data });
       } catch {
-        if (!controller.signal.aborted) setResult('error');
+        if (!controller.signal.aborted) setResult({ query, version, retry, data: 'error' });
       }
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [api, projectId, query, caseSensitive, retry, version]);
 
   const groups = useMemo(() => {
-    const files = new Map<string, ProjectSearchHit[]>();
-    if (result && result !== 'error') for (const hit of result.hits) {
+    const files = new Map<string, number[]>();
+    hits?.forEach((hit, i) => {
       if (!files.has(hit.file)) files.set(hit.file, []);
-      files.get(hit.file)!.push(hit);
-    }
+      files.get(hit.file)!.push(i);
+    });
     return files;
-  }, [result]);
+  }, [hits]);
 
-  return <search className="project-search" aria-label={t('Search project files')} onKeyDown={event => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    } else if (event.key === 'Enter' && event.target === input.current) {
-      event.preventDefault();
-      event.currentTarget.querySelector<HTMLButtonElement>('details[open] .project-search-hit')?.click();
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const hits = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('details[open] .project-search-hit')];
-      const index = hits.indexOf(event.target as HTMLButtonElement);
-      if (index < 0 && event.target !== input.current) return;
-      event.preventDefault();
-      const next = event.key === 'ArrowDown' ? index + 1 : index === -1 ? hits.length - 1 : index - 1;
-      (hits[next] ?? input.current)?.focus();
-    }
-  }}>
+  const index = selected && hits ? Math.max(0, hits.findIndex(hit => locationOf(hit) === selected)) : 0;
+  const active = pending ? undefined : hits?.[index];
+  useLayoutEffect(() => {
+    if (active) activeRow.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  function update(next: ProjectSearchPlace) {
+    setPlace(next);
+    remember(next);
+  }
+  function open(hit: ProjectSearchHit) {
+    if (pending) return;
+    remember({ query, selected: locationOf(hit) });
+    onOpen(hit);
+  }
+
+  return <search className="project-search" aria-label={t('Search project files')}>
     <div className="project-search-header">
+      <button type="button" className="icon-button" aria-label={t('Back')} title={t('Back')} onClick={onBack}><Icon name="arrowLeft" size={16}/></button>
       <label htmlFor={id}>{t('Search project files')}</label>
+      <span dir="auto">{projectName}</span>
       <button type="button" className="icon-button project-search-close" aria-label={t('Close project search')} title={t('Close project search')} onClick={onClose}><Icon name="close" size={15}/></button>
     </div>
     <div className="project-search-field">
-      <Icon name="search" size={14}/>
-      <input ref={input} type="search" id={id} autoFocus autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false}
-        maxLength={PROJECT_QUERY_LIMIT} value={query} onChange={e => setQuery(e.target.value)}/>
-      <button type="button" title={t('Match case')} aria-label={t('Match case')} aria-pressed={caseSensitive} onClick={() => setCaseSensitive(value => !value)}>Aa</button>
+      <Icon name="search" size={17}/>
+      <input ref={input} id={id} type="search" role="combobox" aria-autocomplete="list" aria-expanded="true"
+        aria-controls={id + '-results'} aria-activedescendant={active && id + '-' + index}
+        autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} placeholder={t('Search source files…')}
+        maxLength={PROJECT_QUERY_LIMIT} value={query} onChange={e => update({ query: e.target.value })}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            onClose();
+          } else if (event.key === 'Backspace' && !query) {
+            event.preventDefault();
+            onBack();
+          } else if (event.key === 'Enter') {
+            event.preventDefault();
+            if (active) open(active);
+          } else if (active && hits && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            const next = (index + hits.length + (event.key === 'ArrowDown' ? 1 : -1)) % hits.length;
+            update({ query, selected: locationOf(hits[next]) });
+          }
+        }}/>
+      <span>{caseSensitive ? t('Case sensitive') : t('Ignoring case')}</span>
     </div>
     <div className="project-search-status" role="status">
-      {!query ? t('Search saved LaTeX source files across this project.') : !result ? t('Searching…')
-        : result === 'error' ? <>{t('Could not search project files.')} <button type="button" onClick={() => setRetry(n => n + 1)}>{t('Retry')}</button></>
-        : <>
-          {result.hits.length ? tn(result.hits.length, '{n} match', '{n} matches') + ' · ' + tn(groups.size, '{n} file', '{n} files') : !result.truncated && t('No matches')}
-          {dirty && <div>{t('Search saved LaTeX source files across this project.')}</div>}
-          {result.truncated && <div>{t('Partial results. Try a more specific search.')}</div>}
+      {active && <span>{index + 1} / {hits?.length}</span>}
+      {!query ? t('Search saved source files in this project.') : pending ? t('Searching…')
+        : data === 'error' ? <>{t('Could not search project files.')} <button type="button" onClick={() => { setRetry(n => n + 1); input.current?.focus(); }}>{t('Retry')}</button></>
+        : data && <>
+          {data.hits.length ? tn(data.hits.length, '{n} match', '{n} matches') + ' · ' + tn(groups.size, '{n} file', '{n} files') : !data.truncated && t('No matches')}
+          {data.truncated && <div>{t('Partial results. Try a more specific search.')}</div>}
         </>}
+      <div>{t('Unsaved changes are not searched.')}</div>
     </div>
-    <div className="project-search-results">
-      {[...groups].map(([file, hits]) => <details open key={file}>
-        <summary className="project-search-file"><Icon name="chevronRight" size={13}/><span dir="auto">{file}</span><small>{hits.length}</small></summary>
-        {hits.map(hit => <button key={hit.line + '-' + hit.column} className="project-search-hit" type="button" aria-current={current === hit || undefined}
-          onClick={() => { setCurrent(hit); onOpen(hit); }}>
-          <span>{hit.line + 1}</span>
-          <code dir="ltr">{hit.before.length > 24 ? '…' + Array.from(hit.before).slice(-24).join('') : hit.before}<mark>{hit.match}</mark>{hit.after.length > 40 ? Array.from(hit.after).slice(0, 40).join('') + '…' : hit.after}</code>
-        </button>)}
-      </details>)}
+    <div id={id + '-results'} className="command-palette-list" role="listbox" aria-label={t('Search project files')} aria-busy={pending}>
+      {hits && [...groups].map(([file, rows]) => <div key={file} role="group" aria-label={file}>
+        <div className="project-search-file"><Icon name="code" size={14}/><span dir="auto">{file}</span><small>{rows.length}</small></div>
+        {rows.map(i => {
+          const hit = hits[i], before = Array.from(hit.before.trimStart()), after = Array.from(hit.after.trimEnd());
+          return <div key={locationOf(hit)} id={id + '-' + i} ref={active === hit ? activeRow : null}
+            className="command-palette-item project-search-hit" role="option" aria-selected={active === hit}
+            aria-disabled={pending || undefined} data-active={active === hit}
+            title={file + ':' + (hit.line + 1) + ':' + (hit.column + 1)}
+            onMouseDown={e => e.preventDefault()} onClick={() => open(hit)}>
+            <span>{hit.line + 1}</span>
+            <code dir="ltr">{before.length > 28 && '…'}{before.slice(-28).join('')}<mark>{hit.match}</mark>{after.slice(0, 42).join('')}{after.length > 42 && '…'}</code>
+          </div>;
+        })}
+      </div>)}
     </div>
   </search>;
 }

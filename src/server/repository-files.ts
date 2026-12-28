@@ -177,6 +177,23 @@ async function listedFiles(root: string, signal?: AbortSignal) {
   return [...new Set(stdout.split('\0').filter(Boolean))].sort();
 }
 
+async function searchFileSize(base: string, target: string) {
+  const resolved = await fs.promises.realpath(target);
+  if (resolved !== target) {
+    // Git may retain the old spelling after a case-only rename. Check the
+    // actual entries for directory links instead of folding path casing.
+    const rel = path.relative(base, resolved);
+    if (!rel || isOutside(rel) || rel.split(path.sep).some(isGitSegment)) return;
+    let dir = base;
+    for (const part of path.relative(base, target).split(path.sep).slice(0, -1)) {
+      dir = path.join(dir, part);
+      if (!(await fs.promises.lstat(dir)).isDirectory()) return;
+    }
+  }
+  const stat = await fs.promises.lstat(target);
+  return stat.isFile() ? stat.size : undefined;
+}
+
 /** Search saved sources only. Avoid root-document inspection, and bound the
  *  work even when a very large project has no matches. */
 export async function searchRepositoryFiles(root: string, query: unknown, caseSensitive: unknown = false, signal?: AbortSignal): Promise<ProjectSearchResult> {
@@ -192,12 +209,10 @@ export async function searchRepositoryFiles(root: string, query: unknown, caseSe
     const target = path.resolve(base, file);
     let text: string;
     try {
-      // A tracked file or any parent directory may have become a symlink.
-      if (await fs.promises.realpath(target) !== target) continue;
-      const stat = await fs.promises.lstat(target);
-      if (!stat.isFile()) continue;
-      if (stat.size > Math.min(8 * 1024 * 1024, remaining)) { result.truncated = true; continue; }
-      remaining -= stat.size;
+      const size = await searchFileSize(base, target);
+      if (size === undefined) continue;
+      if (size > Math.min(8 * 1024 * 1024, remaining)) { result.truncated = true; continue; }
+      remaining -= size;
       const data = await fs.promises.readFile(target, { signal, flag: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW });
       if (data.includes(0)) continue;
       text = decoder.decode(data);

@@ -20,9 +20,9 @@ import { NoteAttachButton, NoteEditButton, PdfNoteCard, TaskRemoveButton, type P
 import { StrictMode, Suspense, lazy, useCallback, type ComponentProps, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { ignorePattern } from '../commit.ts';
+import { ignorePattern, uncommittedFiles } from '../commit.ts';
 import { effectiveServiceTier, modelServiceTier, normalizeFavoriteModels, AGENT_IDS, isAgentId, isManualAgent, isTaskReviewNote, taskFinished } from '../shared.ts';
-import type { ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, TaskCommitReview, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TimelineItem } from '../shared.ts';
+import type { ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TaskCommitReview, TimelineItem } from '../shared.ts';
 import { SkillPicker, skillName } from './skills.tsx';
 import { reviewDraft, useReviewDraft, reviewSubmission } from './review-draft.ts';
 import { ComposerDraft, sendsMessage, taskTitle, pendingReviewFeedback } from './composer.ts';
@@ -69,7 +69,7 @@ import { CitationCheckView, type ModelChoice } from './citation-check.tsx';
 import { WorkspaceSwitcher } from './workspace-switcher.tsx';
 import { WORKSPACE_KEY_EVENT, workspaceModifier, workspaceShortcutLabel } from './workspace-switch.ts';
 import { CommandPalette } from './command-palette.tsx';
-import { isCommandPaletteToggleKey } from './command-palette-search.ts';
+import { isCommandPaletteToggleKey, isProjectSearchKey } from './command-palette-search.ts';
 import { useWorkspaceCommands } from './workspace-commands.tsx';
 import { useCustomThemes } from './custom-themes.ts';
 import { useSystemRequirements, missingTools, RequirementsBanner } from './system-requirements.tsx';
@@ -114,9 +114,8 @@ import type { BrowserDownloadRecord, ProjectBrowserSnapshot } from '../../deskto
 import type { BrowserControlSnapshot, BrowserPendingDialog } from '../../desktop/browser/protocol.ts';
 import { POPOUT_VISIBILITY, focusedDocument, popoutFocused, popoutVisible } from './popout-window.ts';
 import { RepositoryFilesMenu } from './repository-files.tsx';
-import { ProjectSearch } from './project-search.tsx';
+import { ProjectSearch, type ProjectSearchPlace } from './project-search.tsx';
 import type { ProjectSearchHit } from '../shared.ts';
-import { isMacPlatform } from './composer-dispatch.ts';
 import { OverleafLinkDialog, OverleafPanel, OverleafRow } from './overleaf.tsx';
 import { WelcomeHome } from './welcome-home.tsx';
 import { OnboardingWizard } from './onboarding-wizard.tsx';
@@ -184,7 +183,7 @@ function Status({ task }: { task: Task }) {
   const answered = noManuscriptChanges(task), done = task.status === 'reviewing' && task.review?.state === 'done';
   const saved = taskSaveStatus(task);
   const awaitingManual = task.status === 'waiting_input' && task.manualTurn?.status === 'awaiting_reply';
-  return <span className={`status ${task.status}${saved ? ' done' : ''}`}><i/><span className="status-label">{saved === 'committed' ? t('Committed') : saved === 'applied' ? t('Applied to document') : answered ? t('Completed') : done ? t('Review complete') : awaitingManual ? t('Waiting for ChatGPT Pro') : task.status === 'running' ? t('{agent} is working', { agent: workingAgentName(task) }) : task.status === 'preparing' ? preparingLabel(task) : task.status === 'building' && task.review?.ready ? t('Ready for review') : statusNames()[task.status] || task.status}</span></span>;
+  return <span className={`status ${task.status}${saved ? ' done' : ''}`}><i/><span className="status-label">{saved === 'committed' ? t('Committed') : saved === 'applied' ? t('Added to the paper') : answered ? t('Completed') : done ? t('Review complete') : awaitingManual ? t('Waiting for ChatGPT Pro') : task.status === 'running' ? t('{agent} is working', { agent: workingAgentName(task) }) : task.status === 'preparing' ? preparingLabel(task) : task.status === 'building' && task.review?.ready ? t('Ready for review') : statusNames()[task.status] || task.status}</span></span>;
 }
 function ago(timestamp: number) {
   const minutes = Math.floor((Date.now() - timestamp) / 60000);
@@ -1016,11 +1015,10 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const notesLabel = notes.length ? `${t('My notes')} · ${markdownDoc ? tn(notes.length, 'Note on the document', '{n} notes on the document') : tn(notes.length, 'Note on the PDF', '{n} notes on the PDF')}` : t('My notes');
   const notesButton = <button type="button" data-notes-home="library" className={'icon-button' + (readingNotes ? ' active' : '')} aria-label={notesLabel} title={notesLabel} aria-pressed={readingNotes} onClick={() => { if (readingNotes) void closeReadingNotes(); else { setActive(''); setReadingNotes(true); } }}><Icon name="notes" size={16}/>{notes.length > 0 && <span className="notes-count" aria-hidden="true">{notes.length}</span>}</button>;
   const pdfTools = <>{tools}{problemsButton}{notesButton}{share}{panelControls}</>;
-  const staged = Array.isArray(git?.files) && !git.merging ? git.files.filter(file => file.staged).map(file => file.path) : [];
+  // Uncommitted commits every changed file; the Git panel chooses files.
+  const uncommitted = uncommittedFiles(git).map(file => file.path);
   const reloadGit = () => void api<GitStatus>(`/projects/${project.id}/git`).then(onGit, () => undefined);
-  const commitButton = (inFrame: boolean) => staged.length > 0 && (inFrame
-    ? <><span className="commit-state">{tn(staged.length, '{n} file staged', '{n} files staged')}</span><button type="button" className="commit-button" onClick={() => setCommitting(true)}>{t('Commit…')}</button></>
-    : <button type="button" className="button ghost compact commit-staged" title={t('Commit what is staged')} onClick={() => setCommitting(true)}><Icon name="commit" size={14}/><span>{t('Commit…')}</span></button>);
+  const commitButton = uncommitted.length > 0 && <button type="button" className="button primary commit-all" title={t('Commit all uncommitted changes')} onClick={() => setCommitting(true)}><Icon name="commit" size={14}/><span>{t('Commit…')}</span></button>;
   const [outline, setOutline] = useState<OutlineItem[]>([]), [section, setSection] = useState(-1);
   const switcher = <>{navigation}<ModeSwitch mode={mode} onMode={async value => { if (await closeReadingNotes()) setMode(value); }}/>
   </>;
@@ -1040,7 +1038,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   }
   return <>
     {mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
-      <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton(false)}{pageTools}</>} completion={commitButton(true)} onDecided={reloadGit}
+      <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton}{pageTools}</>} onDecided={reloadGit}
         sources={review} onOpenSource={request => { source.reveal(request.file, request.lines, request.marks); showPanel('source'); return true; }}
         onCurrentChange={change => { if (!phone()) void source.follow(change, () => showPanel('source')); }}/>
     </section> : <section ref={pages} className="manuscript-pages" data-undo-scope="manuscript" data-undo-project={project.id} aria-label={markdownDoc ? t('Document') : t('PDF preview')} aria-busy={!build || build.status === 'building'}>
@@ -1071,11 +1069,11 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
       {returnedPlace && active === returnedPlace && notes.some(note => note.id === returnedPlace && note.key !== build?.key) && <div className="manuscript-note" role="status"><NotePlacementWarning/></div>}
       {readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>}
     </section>}
-    {committing && <CommitDialog branch={git?.branch ?? null} files={staged} staged remote={Boolean(git?.remote)} agent={writer && agentLabel(writer.agent)} onClose={() => setCommitting(false)}
-      generate={writer && (fresh => api<{ message: string }>(`/projects/${project.id}/git/message`, { paths: staged, staged: true, ...writer, language: commitMessageLanguage(), fresh }).then(result => result.message))}
+    {committing && <CommitDialog branch={git?.branch ?? null} files={uncommitted} remote={Boolean(git?.remote)} agent={writer && agentLabel(writer.agent)} onClose={() => setCommitting(false)}
+      generate={writer && (fresh => api<{ message: string }>(`/projects/${project.id}/git/message`, { paths: uncommitted, ...writer, language: commitMessageLanguage(), fresh }).then(result => result.message))}
       commit={async (message, push) => {
-        const result = await api<{ commit: string; git: GitStatus; pushError?: string }>(`/projects/${project.id}/git/commit`, { message, staged: true, push });
-        onGit(result.git); setCommitting(false);
+        const result = await api<{ commit: string; git: GitStatus; pushError?: string }>(`/projects/${project.id}/git/commit`, { message, paths: uncommitted, push });
+        onGit(result.git);
         // The commit stands even when the push fails; the author can push again.
         if (result.pushError) reportError(result.pushError);
       }}/>}
@@ -1172,8 +1170,10 @@ function App() {
   const [createPreset, setCreatePreset] = useState<{ id: string; version: string } | null>(null);
   const [openingFolder, setOpeningFolder] = useState(false), [mainChoice, setMainChoice] = useState<{ path: string; name: string; candidates: string[] } | null>(null);
   const folderRequest = useRef(false);
-  // Commit drafts survive switching tasks or moving between review and chat.
+  // Review and chat share a task's live request. A commit dialog belongs
+  // only to the task and accepted revision that opened it.
   const applyStates = useRef(new Map<string, { key: string; draft: TaskApplyState }>());
+  const [taskCommit, setTaskCommit] = useState<{ key: string; draft: TaskApplyState; task: Task } | null>(null);
   // Suggestions the author answered in this session, per task, so a remembered one keeps its Undo.
   const memoryAnswers = useRef(new Map<string, Set<string>>());
   const newTaskInput = useRef<HTMLTextAreaElement>(null);
@@ -1314,7 +1314,9 @@ function App() {
   // Appearance, language and notifications live in Settings; a new language re-renders everything.
   const theme = useTheme(); const { language: uiLanguage } = useLanguage();
   const customThemes = useCustomThemes();
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [palette, setPalette] = useState<'commands' | 'files' | null>(null);
+  const commandPaletteOpen = palette !== null;
+  const searchPlaces = useRef(new Map<string, ProjectSearchPlace>());
   const [settings, setSettings] = useState<false | SettingsInitialPage>(() => {
     if (isPlayground) return false;
     try {
@@ -1628,6 +1630,9 @@ function App() {
     if (decision.showWizard) setOnboardingState('first-run');
   }, [state, isPlayground]);
   const onboardingOpen = onboardingState !== 'idle' && Boolean(state) && !state?.host && !isPlayground;
+  // Older backends do not report this capability.
+  const gitAvailable = Boolean(state) && state?.gitAvailable !== false;
+  const canSearch = Boolean(project && gitAvailable && !project.origin && !isPlayground && !onboardingOpen);
   const deferDefaultAgent = onboardingState === 'first-run' || Boolean(pendingFirstRunDecision?.showWizard);
   function finishOnboarding() {
     markOnboardingSeen();
@@ -1839,10 +1844,10 @@ function App() {
   // - Mod+Shift+A opens the focused/active composer's permissions menu
   // - Mod+1..9 switches favorites directly in Electron desktop (browsers reserve those for tabs),
   //   routed through the focused/active composer's picker so task saves stay serialized
-  const shortcutState = useRef({ modalOpen: false, paletteOpen: false, connectGated: false });
+  const shortcutState = useRef({ modalOpen: false, palette, canSearch, connectGated: false });
   shortcutState.current = {
     modalOpen: Boolean(commandPaletteOpen || settings || modal || deleteTarget || bulkTarget || editingPaper || overleafOpen || mainChoice),
-    paletteOpen: commandPaletteOpen,
+    palette, canSearch,
     connectGated: Boolean(connectGate && !connectGate.authenticated),
   };
   const paletteOpenerRef = useRef<HTMLElement | null>(null);
@@ -1882,13 +1887,18 @@ function App() {
       }
     };
     const handlePaletteKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || !isCommandPaletteToggleKey(event)) return;
+      if (event.type !== 'keydown' || event.defaultPrevented || event.repeat) return;
       const cur = shortcutState.current;
-      if (cur.connectGated) return;
-      if (cur.paletteOpen) {
+      const files = cur.canSearch && isProjectSearchKey(event);
+      if (cur.connectGated || (!files && !isCommandPaletteToggleKey(event))) return;
+      if (cur.palette) {
         event.preventDefault();
         event.stopPropagation();
-        setCommandPaletteOpen(false);
+        if (files && cur.palette === 'files') {
+          const input = document.querySelector<HTMLInputElement>('.project-search input');
+          input?.focus();
+          input?.select();
+        } else setPalette(files ? 'files' : cur.palette === 'files' ? 'commands' : null);
         return;
       }
       if (cur.modalOpen) return;
@@ -1898,7 +1908,7 @@ function App() {
       event.stopPropagation();
       paletteOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       closeOpenPopovers();
-      setCommandPaletteOpen(true);
+      setPalette(files ? 'files' : 'commands');
     };
     const handleForwardedKey = (event: Event) => {
       const forwarded = (event as CustomEvent<KeyboardEvent>).detail;
@@ -2128,9 +2138,7 @@ function App() {
     try { await api('/tasks/' + target.id + '/rename', { title }); } catch (e) { reportError(e); }
     await refresh(true);
   }
-  // Older backends do not report this capability. A current backend always
-  // supplies it; never restore a saved Git page when Git is missing there.
-  const gitAvailable = Boolean(state) && state?.gitAvailable !== false;
+  // Never restore a saved Git page when Git is missing.
   useEffect(() => { if (state?.gitAvailable === false) setPage(current => current === 'git' ? 'manuscript' : current); }, [state?.gitAvailable]);
   const manuscriptOpen = !task && Boolean(project) && (page === 'manuscript' || page === 'git' && !gitAvailable);
   useEffect(() => { if (!manuscriptOpen) setLibraryRequest(0); }, [manuscriptOpen]);
@@ -2954,7 +2962,7 @@ function App() {
   // A phone shows the chat when the chat fills a wider window.
   useEffect(() => { if (chatOnly && !mobile) setMobileTab('conversation'); }, [chatOnly]);
   const saved = task ? taskSaveStatus(task) : null;
-  const savedResult = (message: string) => <TaskSaved message={message} disabled={taskActionBusy} onArchive={task && saved && !task.archivedAt && taskFinished(task) ? () => void archiveTask(task) : undefined}
+  const savedResult = (message: string, next?: { label: string; title: string; run: () => void }) => <TaskSaved message={message} next={next} disabled={taskActionBusy} onArchive={task && saved && !task.archivedAt && taskFinished(task) ? () => void archiveTask(task) : undefined}
     onDelete={task && saved && taskFinished(task) ? () => void deleteSavedTask(task) : undefined}/>;
   const merging = task?.reconciliation;
   const mergeWaiting = Boolean(merging && (!merging.ready || (task?.review?.round ?? 0) <= merging.round));
@@ -2962,31 +2970,30 @@ function App() {
     && (Boolean(task.review.files?.length) || task.delivery?.mode === 'branch' || task.delivery?.pending || merging);
   const delivery = task?.delivery;
   const pendingDelivery = delivery?.pending && delivery.mode !== 'branch' ? delivery.mode : undefined;
-  const preservedMessage = merging?.intent?.message;
-  const applyKey = JSON.stringify([task?.id, delivery?.mode !== 'branch' && !delivery?.pending ? delivery?.accepted : null, preservedMessage ? merging?.id : null]);
+  const canCommit = deliveryReady && !pendingDelivery && (Boolean(task?.review?.files?.length) || delivery?.mode === 'branch' && !merging);
+  const applyKey = JSON.stringify([task?.id, task?.review?.round, task?.review?.accepted, task?.review?.files, delivery?.accepted, merging?.id]);
+  const committing = canCommit && taskCommit?.key === applyKey ? taskCommit : null;
+  useEffect(() => { if (taskCommit && !committing) setTaskCommit(null); }, [taskCommit, committing]);
   let applyEntry = task ? applyStates.current.get(task.id) : undefined;
   if (task && deliveryReady && (!applyEntry || (!pendingDelivery && applyEntry.key !== applyKey))) {
-    applyEntry = { key: applyKey, draft: new TaskApplyState(preservedMessage || (isPlayground ? task.title : '')) };
+    applyEntry = { key: applyKey, draft: new TaskApplyState() };
     applyStates.current.set(task.id, applyEntry);
   }
-  const saveTask = async (mode: 'workspace' | 'commit', message?: string, confirmation?: string) => {
-    if (!task) return;
+  const sendApply = async (target: Task, mode: 'workspace' | 'commit', message?: string, confirmation?: string) => {
     // A queued merge suggestion resolves the saved choice when its agent starts.
-    const result = await api<{ git?: GitStatus; commitReview?: TaskCommitReview }>(`/tasks/${task.id}/apply`, { mode, message, confirmation, keepCurrent: mergeWaiting && merging?.ready,
+    const result = await api<{ git?: GitStatus; commitReview?: TaskCommitReview }>(`/tasks/${target.id}/apply`, { mode, message, confirmation, keepCurrent: mergeWaiting && merging?.ready,
       ...(conflictPreference === 'conversation' ? {} : { conflictAgent: conflictPreference }) });
-    if (result.git) updateGit(task.projectId, result.git);
-    await refresh(true);
-    return result;
+    if (result.git) updateGit(target.projectId, result.git);
+    if (!result.commitReview) await refresh(true);
+    return result.commitReview;
   };
   const applicationStep = task && (deliveryReady && applyEntry ? <TaskApply key={applyEntry.key} draft={applyEntry.draft} merging={Boolean(merging)} keepCurrent={mergeWaiting && merging?.ready} disabled={taskActionBusy}
-    branch={projectGit?.branch ?? null} canCommit={Boolean(task.review?.files?.length || task.delivery?.mode === 'branch' || task.delivery?.pending)} preferred={merging?.intent?.mode}
-    pending={pendingDelivery} autoGenerate={!isPlayground && online}
-    apply={() => saveTask('workspace')} commit={(message, confirmation) => saveTask('commit', message, confirmation)}
-    agent={commitWriter && agentLabel(commitWriter.agent)} generate={commitWriter && (fresh => api<{ message: string }>(`/tasks/${task.id}/commit-message`, { ...commitWriter, fresh, language: commitMessageLanguage() }).then(result => result.message))}
-    shown={isPlayground ? undefined : () => void api(`/tasks/${task.id}/predict`, {}).catch(() => undefined)}/>
+    pending={pendingDelivery} apply={() => sendApply(task, pendingDelivery ?? 'workspace')} commit={canCommit ? () => setTaskCommit({ ...applyEntry, task }) : undefined}
+    shown={isPlayground || pendingDelivery ? undefined : () => void api(`/tasks/${task.id}/predict`, {}).catch(() => undefined)}/>
     : merging ? <TaskConflict status={task.status} waiting={mergeWaiting} onChat={() => showChat(true)}/>
     : saved === 'committed' && task.delivery ? savedResult(t('Committed {hash} to {branch}', { hash: task.delivery.commit?.slice(0, 7) || '', branch: task.delivery.branch || '' }))
-    : saved === 'applied' ? savedResult(t('Applied to document')) : null);
+    : saved === 'applied' ? savedResult(t('Added to the paper'), uncommittedFiles(projectGit).length
+      ? { label: t('Commit…'), title: t('Commit all uncommitted changes'), run: () => { savePlace('mode:' + task.projectId, 'changes'); setSelected(''); setPage('manuscript'); } } : undefined) : null);
   // What Papilot noticed in the author's reviews comes up beside saving, below the save step.
   const answered = task ? memoryAnswers.current.get(task.id) || memoryAnswers.current.set(task.id, new Set()).get(task.id)! : undefined;
   const memoryNudge = task && answered && shownSuggestions(task, answered).length ? <MemoryNudge key={task.id} task={task} answered={answered} api={api} onChange={() => void refresh(true)}/> : null;
@@ -3540,42 +3547,14 @@ function App() {
     <button type="button" className="icon-button panel-toggle" data-panel-toggle aria-label={panels.hidden ? t('Show panels') : t('Hide panels')} title={panels.hidden ? t('Show panels') : t('Hide panels')} aria-expanded={!panels.hidden}
       onClick={() => panels.setHidden(!panels.hidden)}><Icon name={panels.hidden ? 'panelExpand' : 'panelCollapse'} size={18}/></button>
   </>;
+  function searchProjectFiles(query?: string) {
+    if (!project || !canSearch) return;
+    if (query !== undefined) searchPlaces.current.set(project.id, { query });
+    setPalette('files');
+  }
   const repositoryFiles = project && gitAvailable && !project.origin
-    ? <RepositoryFilesMenu key={project.id} api={api} projectId={project.id} version={`${manuscriptData.data?.build?.tree}:${manuscriptData.data?.build?.document}`} shownDocument={manuscriptData.data?.build?.document ?? manuscriptData.data?.document} editing={manuscriptOpen ? editingFile : null} canReveal={!isPlayground && (nativeFolders || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname))} onOpen={openRepositoryFile} onCompile={compileDocument} onChanged={() => window.dispatchEvent(new Event('papilot:manuscript'))}/>
+    ? <RepositoryFilesMenu key={project.id} api={api} projectId={project.id} version={`${manuscriptData.data?.build?.tree}:${manuscriptData.data?.build?.document}`} shownDocument={manuscriptData.data?.build?.document ?? manuscriptData.data?.document} editing={manuscriptOpen ? editingFile : null} canReveal={!isPlayground && (nativeFolders || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname))} onSearch={canSearch ? searchProjectFiles : undefined} onOpen={openRepositoryFile} onCompile={compileDocument} onChanged={() => window.dispatchEvent(new Event('papilot:manuscript'))}/>
     : null;
-  const canSearch = Boolean(repositoryFiles) && !isPlayground && !onboardingOpen;
-  const [projectSearch, setProjectSearch] = useState(false);
-  useEffect(() => { setProjectSearch(false); }, [project?.id]);
-  useEffect(() => {
-    if (!canSearch) return;
-    const handleSearch = (event: KeyboardEvent) => {
-      if (event.type !== 'keydown' || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229
-        || !event.shiftKey || event.altKey || !(isMacPlatform() ? event.metaKey : event.ctrlKey) || event.key.toLowerCase() !== 'f') return;
-      if (shortcutState.current.modalOpen || shortcutState.current.connectGated || document.querySelector('dialog[open], .modal-backdrop')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (narrow) setSidebar(true);
-      else setSidebarVisible(true);
-      setProjectSearch(true);
-      requestAnimationFrame(() => {
-        const field = sidebarRef.current?.querySelector<HTMLInputElement>('.project-search input');
-        field?.focus();
-        field?.select();
-      });
-    };
-    const forwarded = (event: Event) => handleSearch((event as CustomEvent<KeyboardEvent>).detail);
-    window.addEventListener('keydown', handleSearch, true);
-    window.addEventListener(WORKSPACE_KEY_EVENT, forwarded);
-    return () => {
-      window.removeEventListener('keydown', handleSearch, true);
-      window.removeEventListener(WORKSPACE_KEY_EVENT, forwarded);
-    };
-  }, [canSearch, narrow]);
-  const searchToggle = canSearch && <span className="project-search-anchor">
-    <button type="button" className="icon-button project-search-toggle" aria-label={t('Search project files')} aria-expanded={projectSearch}
-      title={t('Search project files') + (isMacPlatform() ? ' (⌘⇧F)' : ' (Ctrl+Shift+F)')} aria-keyshortcuts={isMacPlatform() ? 'Meta+Shift+F' : 'Control+Shift+F'}
-      onClick={() => setProjectSearch(open => !open)}><Icon name="search" size={16}/></button>
-  </span>;
   const buildProblemCount = shownManuscript?.build?.problems
     ? shownManuscript.build.problems.errors + shownManuscript.build.problems.warnings
     : 0;
@@ -3639,6 +3618,7 @@ function App() {
     onSwitchWorkspace: (id, openReview = false, allowArchived = false) => {
       void switchWorkspace(id, openReview, allowArchived);
     },
+    onSearchProject: canSearch ? searchProjectFiles : undefined,
     onOpenSource: () => {
       if (task && taskSource.tab) {
         if (!mobile) panels.reveal(TASK_SOURCE);
@@ -3751,7 +3731,6 @@ function App() {
     onShowTaskReview: () => { showReview(); },
     onTogglePinTask: row => { void pinTask(row); },
     onRenameTask: row => {
-      setProjectSearch(false);
       setTaskSearch('');
       setShowArchived(Boolean(row.archivedAt));
       setSidebarVisible(true);
@@ -3825,7 +3804,7 @@ function App() {
               { label: t('Import or open'), icon: 'download', select: importProject },
               ...((canSyncOverleaf || overleafSync) ? [{ label: overleafSync ? t('Overleaf sync…') : t('Sync with Overleaf…'), icon: <BrandIcon name="overleaf" size={16}/>, divider: true, select: () => setOverleafOpen(true) }] : []),
             ]}><span className="project-switcher-name">{project.name}</span><Icon name="chevronDown" size={13}/></ActionMenu>}
-          {repositoryFiles}{searchToggle}
+          {repositoryFiles}
         </div>}
       </> : <div className="sidebar-header">
         {state?.projects.length && project ? state.singlePaper ? <button type="button" className="project-switcher single-paper-title" aria-label={t('Edit {name}', { name: project.name })} onClick={() => setEditingPaper(project)}><span className="project-switcher-name">{project.name}</span><Icon name="pen" size={13}/></button>
@@ -3836,12 +3815,9 @@ function App() {
             ...((canSyncOverleaf || overleafSync) ? [{ label: overleafSync ? t('Overleaf sync…') : t('Sync with Overleaf…'), icon: <BrandIcon name="overleaf" size={16}/>, divider: true, select: () => setOverleafOpen(true) }] : []),
           ]}><span className="project-switcher-name">{project.name}</span><Icon name="chevronDown" size={13}/></ActionMenu>
           : !state?.singlePaper && <button className="add-project" disabled={!state} onClick={importProject}><Icon name="download" size={16}/>{t('Import or open')}</button>}
-        {repositoryFiles}{searchToggle}
+        {repositoryFiles}
         <button className="icon-button" aria-label={t('Hide task list')} title={t('Hide task list')} onClick={hideSidebar}><Icon name={narrow ? 'close' : 'sidebar'} size={18}/></button>
       </div>}
-      {project && canSearch && projectSearch ? <ProjectSearch key={project.id} api={api} projectId={project.id} version={paperRevision} dirty={manuscriptSource.tab?.dirty}
-        onOpen={hit => openRepositoryFile(hit.file, hit.line, hit)}
-        onClose={() => { setProjectSearch(false); sidebarRef.current?.querySelector<HTMLButtonElement>('.project-search-toggle')?.focus(); }}/> : <>
       <div className="sidebar-actions">
         {project && <>
           <button data-notes-home="manuscript" aria-label={t('Manuscript')} aria-description={countDescription} className={'nav-link manuscript-link' + (manuscriptOpen ? ' active' : '')} aria-current={manuscriptOpen ? 'page' : undefined} title={t('Switch tasks and manuscript') + ' (' + workspaceShortcutLabel + ')'} aria-keyshortcuts={workspaceModifier + '+`'} onClick={() => void switchWorkspace('')}><Icon name={project.origin ? 'paper' : 'pdf'} size={16}/><span className="nav-label">{t('Manuscript')}</span>{manuscriptCount}</button>
@@ -3898,7 +3874,6 @@ function App() {
           </div>
         </div>;
       }) : <div className="task-list-empty" role="status">{searchTerms.length ? t('No matching tasks') : showArchived ? t('No archived tasks') : t('No tasks yet')}</div>}</nav>
-      </>}
       <div className="sidebar-status">
         {state && (!online || running > 0) && <div className={'host-status' + (online ? '' : ' reconnecting')} role="status" title={online ? t('Connected') : t('Reconnecting')}>
           <span className={'connection-dot' + (online ? ' connected' : '')} aria-hidden="true"/>
@@ -3991,6 +3966,12 @@ function App() {
       build={manuscriptData.data?.build} read={manuscript.read} observe={observeComparison} notes={notes} active={activeNote} onSelect={note => setActiveNote(note.id)} onDeselect={() => setActiveNote('')}
       noteActions={pdfNoteActions(noteActions)} group={noteActions.group} onGroupChange={noteActions.setGroup}
       onCreate={(compared, page, rect, rects, quote, comment, group, options) => noteActions.add(page, rect, rects, quote, comment, group, { ...options, comparison: compared })}/>}
+    {committing && <CommitDialog key={committing.key} branch={projectGit?.branch ?? null} files={committing.task.review?.files || []} remote={false} initialMessage={merging?.intent?.mode === 'commit' ? merging.intent.message : undefined}
+      description={tn(committing.task.review?.files?.length || 0, 'Only this task’s accepted edits, in {n} file:', 'Only this task’s accepted edits, in {n} files:')} agent={commitWriter && agentLabel(commitWriter.agent)}
+      generate={commitWriter && (fresh => api<{ message: string }>(`/tasks/${committing.task.id}/commit-message`, { ...commitWriter, language: commitMessageLanguage(), fresh }).then(result => result.message))}
+      commit={(message, _push, confirmation) => committing.draft.run(() => sendApply(committing.task, 'commit', message, confirmation))}
+      applyOnly={async () => { await committing.draft.run(() => sendApply(committing.task, 'workspace')); }}
+      onClose={() => setTaskCommit(current => current === committing ? null : current)}/>}
     {settings && <SettingsDialog host={state?.host} onOpenSetupGuide={!isPlayground && !state?.host && !onboardingOpen ? () => { void openSetupGuide(); } : undefined} connect={!isPlayground && !state?.host && state?.connect ? { state: state.connect, api, onChanged: async () => { await refresh(true); } } : undefined} singleAgent={Boolean(state?.allowedAgents?.length === 1)} refreshUsage={refreshUsage} commitWriter={commitWriter} conflictWriter={conflictWriter} activity={loadActivity} memory={!isPlayground ? { project, api } : undefined} workflow={isPlayground || state?.host || (state?.allowedAgents && !state.allowedAgents.includes('collaboration')) ? undefined : { enabled: runtimes.collaboration?.hidden === false, online, runtimes, load: () => api<CollaborationSettingsState>('/collaboration'), save: async change => { const result = await api<CollaborationSettingsState>('/collaboration', change); await refresh(true); return result; } }} chatgptPro={isPlayground || state?.host || (state?.allowedAgents && !state.allowedAgents.includes('chatgpt')) ? undefined : { enabled: runtimes.chatgpt?.hidden === false, online, runtimes, load: () => api<ChatgptProSettingsState>('/chatgpt-pro'), save: async change => { const result = await api<ChatgptProSettingsState>('/chatgpt-pro', change); setManualSettingsVersion(value => value + 1); await refresh(true); return result; } }} requirements={isPlayground || state?.host ? undefined : {
       state: requirements,
       online,
@@ -4031,7 +4012,13 @@ function App() {
 
     <CommandPalette
       open={commandPaletteOpen}
-      onClose={() => setCommandPaletteOpen(false)}
+      onClose={() => setPalette(null)}
+      onSearchProject={canSearch ? searchProjectFiles : undefined}
+      projectSearch={palette === 'files' && project && canSearch && <ProjectSearch key={project.id} api={api}
+        projectId={project.id} projectName={project.name} version={paperRevision}
+        initial={searchPlaces.current.get(project.id)} remember={place => searchPlaces.current.set(project.id, place)}
+        onBack={() => setPalette('commands')} onClose={() => setPalette(null)}
+        onOpen={hit => { setPalette(null); openRepositoryFile(hit.file, hit.line, hit); }}/>}
       rootGroups={paletteRootGroups}
       searchOnlyGroups={paletteSearchGroups}
       compactViewport={mobile}

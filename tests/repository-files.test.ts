@@ -27,6 +27,7 @@ import {
   repositoryFiles,
   rootDocument,
   safeProjectPath,
+  searchRepositoryFiles,
   uploadRepositoryFiles,
 } from '../src/server/repository-files.ts';
 import type { Codex } from '../src/server/codex.ts';
@@ -156,6 +157,45 @@ test('project source search finds literal LaTeX across saved files, excluding ig
     fs.truncateSync(path.join(f.repo, 'a.sty'), 8 * 1024 * 1024 + 1);
     assert.deepEqual(await search('no such label'), { hits: [], truncated: true });
     assert.deepEqual(f.refreshes, []);
+  } finally { await f.close(); }
+});
+
+test('Typst, Markdown and plain-text search hits open in the source editor', async () => {
+  const f = await setup();
+  try {
+    const files = ['README.md', 'notes.TXT', 'paper.typ'];
+    for (const file of files) fs.writeFileSync(path.join(f.repo, file), 'Study <sec:intro>\n');
+    const { hits } = await searchRepositoryFiles(f.repo, '<sec:intro>');
+    assert.deepEqual(hits.map(hit => hit.file), files);
+    for (const hit of hits) {
+      const response = await fetch(f.url + '/api/projects/paper/manuscript/source?file=' + encodeURIComponent(hit.file));
+      assert.equal(response.status, 200);
+      assert.equal((await response.json() as { text: string }).text, 'Study <sec:intro>\n');
+    }
+  } finally { await f.close(); }
+});
+
+test('search can open a case-only rename when Git still lists the old spelling, without following directory links', async () => {
+  const f = await setup();
+  try {
+    const original = path.join(f.repo, 'Sections/Intro.tex');
+    fs.mkdirSync(path.dirname(original));
+    fs.writeFileSync(original, 'Introduction\n');
+    fs.mkdirSync(path.join(f.repo, 'alias'));
+    fs.writeFileSync(path.join(f.repo, 'alias/hidden.tex'), 'Introduction\n');
+    execFileSync('git', ['add', 'Sections/Intro.tex', 'alias/hidden.tex'], { cwd: f.repo });
+    await renameRepositoryEntry(f.repo, 'Sections/Intro.tex', 'Sections/intro.tex');
+    await renameRepositoryEntry(f.repo, 'Sections', 'sections');
+    fs.renameSync(path.join(f.repo, 'alias'), path.join(f.repo, 'ignored-dir'));
+    fs.symlinkSync(path.join(f.repo, 'ignored-dir'), path.join(f.repo, 'alias'), directoryLink);
+
+    const { hits } = await searchRepositoryFiles(f.repo, 'Introduction');
+    // Git retains the indexed spelling on case-insensitive disks. On a
+    // case-sensitive one the new name is visible as an untracked file.
+    assert.deepEqual(hits.map(hit => hit.file), [fs.existsSync(original) ? 'Sections/Intro.tex' : 'sections/intro.tex']);
+    const response = await fetch(f.url + '/api/projects/paper/manuscript/source?file=' + encodeURIComponent(hits[0].file));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { text: string }).text, 'Introduction\n');
   } finally { await f.close(); }
 });
 
