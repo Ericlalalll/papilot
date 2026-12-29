@@ -334,6 +334,9 @@ test('the editable tour starts clean, saves against HEAD and resets drafts and P
   assert.equal(built.build.tree, saved.tree);
   assert.equal(built.build.current, true);
   assert.equal(built.build.key, 'compiled');
+  const position = edit + '/place?key=compiled&file=main.tex&start=0&end=1&revision=';
+  assert.deepEqual(await api(position + original.revision), { place: null, stale: true });
+  assert.deepEqual(await api(position + saved.source.revision), { place: null });
   assert.deepEqual(built.annotations.find(note => note.id === 'note-claim'), before.annotations.find(note => note.id === 'note-claim'));
   const reloaded = createPlaygroundData(storage, 'test', 'paper-hash', pages);
   assert.equal((await reloaded<SourceFile>(edit + '?file=main.tex')).text, text);

@@ -276,6 +276,8 @@ export const PdfView = forwardRef<PdfHandle, {
   onSelect: (note: Annotation) => void; outline: OutlineItem[]; section: number;
   noteActions?: PdfNoteActions; onDeselect?: () => void;
   history?: PdfHistoryActions;
+  /** A new navigation supersedes pending requests from outside the reader. */
+  onNavigate?: () => void;
   onOutline: (items: OutlineItem[]) => void; onSection: (index: number) => void;
   lead?: ReactNode;
   tools?: ReactNode;
@@ -447,7 +449,8 @@ export const PdfView = forwardRef<PdfHandle, {
     pendingSmoothTarget.current = target;
     smoothTargetTimer.current = window.setTimeout(() => { smoothTargetTimer.current = undefined; pendingSmoothTarget.current = null; }, 1200);
   }
-  function startNavigation(): number {
+  function startNavigation(explicit = true): number {
+    if (explicit) latest.current.onNavigate?.();
     pendingFindOrigin.current = null;
     clearSmoothTarget();
     return ++navGeneration.current;
@@ -1098,7 +1101,8 @@ export const PdfView = forwardRef<PdfHandle, {
       if (cancelled || editingRef.current) { restore.current = null; closeDocument(task); return; }
       const previous = loaded.current;
       position.current = null; setAnchorsReady(false);
-      startNavigation();
+      // Attaching the document must not cancel a source jump waiting for it.
+      startNavigation(false);
       const nextIdentity = pdfDocumentIdentity(latest.current.place, next.url);
       if (nextIdentity !== documentIdentity.current) {
         documentIdentity.current = nextIdentity;
@@ -1291,14 +1295,10 @@ export const PdfView = forwardRef<PdfHandle, {
 
   function search(again: boolean, previous = false, text = query, recordHistory = true) {
     if (recordHistory) {
-      if (again) {
-        clearSmoothTarget();
-        findGeneration.current = ++navGeneration.current;
-        pendingFindOrigin.current = capturePosition();
-      } else if (text.trim()) {
-        clearSmoothTarget();
-        findGeneration.current = ++navGeneration.current;
-        pendingFindOrigin.current = pendingFindOrigin.current ?? capturePosition();
+      if (again || text.trim()) {
+        const origin = again ? null : pendingFindOrigin.current;
+        findGeneration.current = startNavigation();
+        pendingFindOrigin.current = origin ?? capturePosition();
       } else {
         pendingFindOrigin.current = null;
         findGeneration.current = -1;

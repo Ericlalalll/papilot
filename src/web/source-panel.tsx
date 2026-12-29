@@ -857,6 +857,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
   </div>, popout.root) : null;
   return {
     open, follow, close, editing: Boolean(edit),
+    cancelForwardSearch: () => { forwardRequest.current++; },
     building: edit?.compile?.state === 'building',
     draft: draft ? { ...draft, building: Boolean(edit?.saving || edit?.compile?.state === 'building') } : null,
     /** Opens a file at lines, with `marks` within them standing out and flashing. */

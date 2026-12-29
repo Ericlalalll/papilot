@@ -318,6 +318,23 @@ try {
   await checkJump(() => popup.getByRole('button', { name: 'Show LaTeX source in PDF', exact: true }).click(), 6, 7, 2);
   await page.setViewportSize(viewport);
   await popup.getByRole('button', { name: 'Move back to the main window', exact: true }).click();
+
+  // Page navigation after a source request takes priority over its late reply.
+  await panel.locator('.cm-line', { hasText: 'A separate paragraph' }).click();
+  await expect(page.locator('.problem-flash')).toHaveCount(0);
+  const reply = Promise.withResolvers();
+  await page.route(placeRoute, async route => { await reply.promise; await route.continue(); }, { times: 1 });
+  const response = page.waitForResponse(placeRoute);
+  try {
+    await Promise.all([page.waitForRequest(placeRoute), locate.click()]);
+    await pageNumber.fill('1');
+    await pageNumber.press('Enter');
+    await expect(word('opening')).toBeInViewport();
+  } finally { reply.resolve(); }
+  await (await response).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not override page navigation');
+  await expect(pageNumber).toHaveValue('1');
   await close.click();
 
   fs.writeFileSync(intro, movedSource.replace('A separate paragraph about pelicans.\nPelicans glide over the water.\n', ''));
