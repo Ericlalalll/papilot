@@ -903,7 +903,12 @@ export const PdfView = forwardRef<PdfHandle, {
       e.preventDefault(); viewer.updateScale({ drawingDelay: 250, scaleFactor: Math.exp(-e.deltaY / 100), origin: [e.clientX, e.clientY] });
     };
     const clearSmooth = () => clearSmoothTarget();
-    const clearSmoothPointer = (e: PointerEvent) => { if (!pdfHistoryMouseButtonDirection(e.button)) clearSmoothTarget(); };
+    const clearSmoothPointer = (e: PointerEvent) => {
+      if (pdfHistoryMouseButtonDirection(e.button)) return;
+      clearSmoothTarget();
+      // The native scrollbar targets the scroller itself, outside the pages.
+      if (e.button === 0 && e.target === box) latest.current.onNavigate?.();
+    };
     let pinch: number | null = null;
     const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const touchStart = (e: TouchEvent) => { clearSmoothTarget(); if (e.touches.length === 2) pinch = spread(e.touches); };
@@ -1178,11 +1183,12 @@ export const PdfView = forwardRef<PdfHandle, {
   // still turns the page), and Escape steps back: unlock, then Select.
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || latest.current.readOnly || latest.current.suspended || !container.current?.clientHeight) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || latest.current.readOnly || latest.current.suspended || !container.current?.clientHeight) return;
       const focus = document.activeElement;
       if (typing(event.target) || focus?.closest('.pdf-peek') || (focus && focus !== document.body && !root.current?.contains(focus)) || dialogOwnsKeys(root.current)) return;
       if (focus === container.current && ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key))
         latest.current.onNavigate?.();
+      if (event.metaKey || event.ctrlKey) return;
       if (event.key === ' ') {
         if (focus?.closest('button,a,[role="button"]')) return;
         latest.current.onNavigate?.();

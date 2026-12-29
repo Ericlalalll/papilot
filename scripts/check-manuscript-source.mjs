@@ -64,7 +64,8 @@ const updates = new Updates({ root: process.cwd(), data: process.env.PAPILOT_DAT
 const server = await buildApp({ store, workspace, manuscripts, listener, csrf: 'source-edit-test', serialGit: gitQueue(), dist: path.resolve('dist'), version: '0.9.2', connectReview: async () => review, updates });
 await server.listen({ host: '127.0.0.1', port: 0 }); listener.port = server.server.address().port;
 const origin = `http://127.0.0.1:${listener.port}`;
-const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
+// Exercise the reader's native scrollbar in headless Chromium too.
+const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
 const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
 page.setDefaultTimeout(20000);
 const errors = [];
@@ -439,17 +440,27 @@ try {
     await expect(page.locator('.page[data-page-number="1"] .problem-flash')).toBeInViewport();
   } finally { savedPdf.resolve(); await page.unroute(pdfRoute, holdPdf); }
   await expect(page.locator('.problem-flash')).toHaveCount(0);
+  const reader = page.locator('.pdf-container');
+  const dragScrollbar = async () => {
+    const { x, top, bottom } = await reader.evaluate(box => {
+      const bounds = box.getBoundingClientRect();
+      return { x: bounds.right - (bounds.width - box.clientWidth) / 2, top: bounds.top, bottom: bounds.bottom };
+    });
+    await page.mouse.move(x, top + 40);
+    await page.mouse.down();
+    await page.mouse.move(x, bottom - 40, { steps: 6 });
+    await page.mouse.up();
+  };
+  for (const scroll of [async () => { await reader.hover(); await page.mouse.wheel(0, 1600); }, dragScrollbar, () => reader.press('Control+End')]) {
+    await reader.press('Home');
+    await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBe(0);
+    await delayedJump(async () => { await scroll(); await expect(pageNumber).toHaveValue('2'); });
+    assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not undo scrolling');
+  }
   await delayedJump(async () => {
-    await page.locator('.pdf-container').hover();
-    await page.mouse.wheel(0, 1600);
-    await expect(pageNumber).toHaveValue('2');
-  });
-  assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not undo scrolling');
-  await delayedJump(async () => {
-    const box = page.locator('.pdf-container');
-    const before = await box.evaluate(el => el.scrollTop);
-    await box.press('Shift+Space');
-    await expect.poll(() => box.evaluate(el => el.scrollTop)).toBeLessThan(before);
+    const before = await reader.evaluate(el => el.scrollTop);
+    await reader.press('Shift+Space');
+    await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBeLessThan(before);
   });
   assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not undo keyboard scrolling');
 
