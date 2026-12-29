@@ -33,13 +33,14 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
   const { query, selected } = place;
   const caseSensitive = /\p{Lu}/u.test(query);
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{
-    query: string; version?: number; retry: number; data: ProjectSearchResult | 'error';
-  }>();
+  // Returning to a previous query also starts a new request. Only its own
+  // response can re-enable the rows, even when the query text is identical.
+  const request = useMemo(() => ({ query, caseSensitive }), [query, caseSensitive, version, retry]);
+  const [result, setResult] = useState<{ request: typeof request; data: ProjectSearchResult | 'error' }>();
   // Keep the last list visible while typing, but never navigate to a stale hit.
   const searchable = validProjectQuery(query);
   const invalid = !!query && !searchable;
-  const pending = searchable && (result?.query !== query || result.version !== version || result.retry !== retry);
+  const pending = searchable && result?.request !== request;
   const data = searchable ? result?.data : undefined;
   const hits = data && data !== 'error' ? data.hits : undefined;
 
@@ -53,14 +54,14 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const data = await api<ProjectSearchResult>('/projects/' + encodeURIComponent(projectId) + '/files/search', { query, caseSensitive }, controller.signal);
-        if (!controller.signal.aborted) setResult({ query, version, retry, data });
+        const data = await api<ProjectSearchResult>('/projects/' + encodeURIComponent(projectId) + '/files/search', request, controller.signal);
+        if (!controller.signal.aborted) setResult({ request, data });
       } catch {
-        if (!controller.signal.aborted) setResult({ query, version, retry, data: 'error' });
+        if (!controller.signal.aborted) setResult({ request, data: 'error' });
       }
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [api, projectId, query, searchable, caseSensitive, retry, version]);
+  }, [api, projectId, request, searchable]);
 
   const groups = useMemo(() => {
     const files = new Map<string, number[]>();

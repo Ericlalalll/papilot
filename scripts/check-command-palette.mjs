@@ -203,6 +203,30 @@ try {
   await expect(status).toContainText('Enter a single line of up to 4,096 characters.');
   await projectInput.fill('x'.repeat(4096));
   await expect(status).toContainText('No matches');
+
+  // Re-entering the same query still needs a fresh response before navigating.
+  const search = '**/files/search', held = Promise.withResolvers();
+  const hit = palette.locator('.project-search-hit');
+  await page.route(search, route => route.fulfill({ json: {
+    hits: [{ file: 'main.tex', line: 0, column: 0, before: '', match: 'abc', after: '' }], truncated: false,
+  } }), { times: 1 });
+  await projectInput.fill('abc');
+  await expect(hit).toHaveAttribute('aria-selected', 'true');
+  await page.route(search, async route => { await held.promise; await route.fallback(); });
+  try {
+    await projectInput.fill('abcx');
+    await Promise.all([
+      page.waitForRequest(request => request.url().endsWith('/files/search') && request.postDataJSON().query === 'abc'),
+      projectInput.fill('abc'),
+    ]);
+    await expect(hit).toHaveAttribute('aria-disabled', 'true');
+    await projectInput.press('Enter');
+    await hit.dispatchEvent('click');
+    await expect(projectInput).toBeFocused();
+  } finally { held.resolve(); }
+  await expect(status).toContainText('No matches');
+  await expect(hit).toHaveCount(0);
+
   // Holding Backspace to erase the last character stays in search.
   await projectInput.fill('x');
   await page.keyboard.down('Backspace');
