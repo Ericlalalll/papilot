@@ -69,7 +69,7 @@ import { CitationCheckView, type ModelChoice } from './citation-check.tsx';
 import { WorkspaceSwitcher } from './workspace-switcher.tsx';
 import { WORKSPACE_KEY_EVENT, workspaceModifier, workspaceShortcutLabel } from './workspace-switch.ts';
 import { CommandPalette } from './command-palette.tsx';
-import { isCommandPaletteToggleKey } from './command-palette-search.ts';
+import { isCommandPaletteToggleKey, isProjectSearchKey } from './command-palette-search.ts';
 import { useWorkspaceCommands } from './workspace-commands.tsx';
 import { useCustomThemes } from './custom-themes.ts';
 import { useSystemRequirements, missingTools, RequirementsBanner } from './system-requirements.tsx';
@@ -114,6 +114,8 @@ import type { BrowserDownloadRecord, ProjectBrowserSnapshot } from '../../deskto
 import type { BrowserControlSnapshot, BrowserPendingDialog } from '../../desktop/browser/protocol.ts';
 import { POPOUT_VISIBILITY, focusedDocument, popoutFocused, popoutVisible } from './popout-window.ts';
 import { RepositoryFilesMenu } from './repository-files.tsx';
+import { ProjectSearch, type ProjectSearchPlace } from './project-search.tsx';
+import type { ProjectSearchHit } from '../shared.ts';
 import { OverleafLinkDialog, OverleafPanel, OverleafRow } from './overleaf.tsx';
 import { WelcomeHome } from './welcome-home.tsx';
 import { OnboardingWizard } from './onboarding-wizard.tsx';
@@ -1333,7 +1335,9 @@ function App() {
   // Appearance, language and notifications live in Settings; a new language re-renders everything.
   const theme = useTheme(); const { language: uiLanguage } = useLanguage();
   const customThemes = useCustomThemes();
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [palette, setPalette] = useState<'commands' | 'files' | null>(null);
+  const commandPaletteOpen = palette !== null;
+  const searchPlaces = useRef(new Map<string, ProjectSearchPlace>());
   const [settings, setSettings] = useState<false | SettingsInitialPage>(() => {
     if (isPlayground) return false;
     try {
@@ -1647,6 +1651,9 @@ function App() {
     if (decision.showWizard) setOnboardingState('first-run');
   }, [state, isPlayground]);
   const onboardingOpen = onboardingState !== 'idle' && Boolean(state) && !state?.host && !isPlayground;
+  // Older backends do not report this capability.
+  const gitAvailable = Boolean(state) && state?.gitAvailable !== false;
+  const canSearch = Boolean(project && gitAvailable && !project.origin && !isPlayground && !onboardingOpen);
   const deferDefaultAgent = onboardingState === 'first-run' || Boolean(pendingFirstRunDecision?.showWizard);
   function finishOnboarding() {
     markOnboardingSeen();
@@ -1858,10 +1865,10 @@ function App() {
   // - Mod+Shift+A opens the focused/active composer's permissions menu
   // - Mod+1..9 switches favorites directly in Electron desktop (browsers reserve those for tabs),
   //   routed through the focused/active composer's picker so task saves stay serialized
-  const shortcutState = useRef({ modalOpen: false, paletteOpen: false, connectGated: false });
+  const shortcutState = useRef({ modalOpen: false, palette, canSearch, connectGated: false });
   shortcutState.current = {
     modalOpen: Boolean(commandPaletteOpen || settings || modal || deleteTarget || bulkTarget || editingPaper || overleafOpen || mainChoice),
-    paletteOpen: commandPaletteOpen,
+    palette, canSearch,
     connectGated: Boolean(connectGate && !connectGate.authenticated),
   };
   const paletteOpenerRef = useRef<HTMLElement | null>(null);
@@ -1901,13 +1908,18 @@ function App() {
       }
     };
     const handlePaletteKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || !isCommandPaletteToggleKey(event)) return;
+      if (event.type !== 'keydown' || event.defaultPrevented || event.repeat) return;
       const cur = shortcutState.current;
-      if (cur.connectGated) return;
-      if (cur.paletteOpen) {
+      const files = cur.canSearch && isProjectSearchKey(event);
+      if (cur.connectGated || (!files && !isCommandPaletteToggleKey(event))) return;
+      if (cur.palette) {
         event.preventDefault();
         event.stopPropagation();
-        setCommandPaletteOpen(false);
+        if (files && cur.palette === 'files') {
+          const input = document.querySelector<HTMLInputElement>('.project-search input');
+          input?.focus();
+          input?.select();
+        } else setPalette(files ? 'files' : cur.palette === 'files' ? 'commands' : null);
         return;
       }
       if (cur.modalOpen) return;
@@ -1917,7 +1929,7 @@ function App() {
       event.stopPropagation();
       paletteOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       closeOpenPopovers();
-      setCommandPaletteOpen(true);
+      setPalette(files ? 'files' : 'commands');
     };
     const handleForwardedKey = (event: Event) => {
       const forwarded = (event as CustomEvent<KeyboardEvent>).detail;
@@ -2147,9 +2159,7 @@ function App() {
     try { await api('/tasks/' + target.id + '/rename', { title }); } catch (e) { reportError(e); }
     await refresh(true);
   }
-  // Older backends do not report this capability. A current backend always
-  // supplies it; never restore a saved Git page when Git is missing there.
-  const gitAvailable = Boolean(state) && state?.gitAvailable !== false;
+  // Never restore a saved Git page when Git is missing.
   useEffect(() => { if (state?.gitAvailable === false) setPage(current => current === 'git' ? 'manuscript' : current); }, [state?.gitAvailable]);
   const manuscriptOpen = !task && Boolean(project) && (page === 'manuscript' || page === 'git' && !gitAvailable);
   useEffect(() => { if (!manuscriptOpen) setLibraryRequest(0); }, [manuscriptOpen]);
@@ -2369,9 +2379,9 @@ function App() {
     setManuscript(current => current.projectId === projectId && current.data ? { ...current, data: { ...current.data, git: status } } : current);
   };
   const manuscriptData = manuscript.projectId === project?.id ? manuscript : { data: null, error: '' };
-  const [openFile, setOpenFile] = useState<{ file: string; line?: number } | null>(null), [editingFile, setEditingFile] = useState<string | null>(null);
-  function openRepositoryFile(file: string, line?: number) {
-    setSelected(''); setPage('manuscript'); setSidebar(false); setOpenFile({ file, line });
+  const [openFile, setOpenFile] = useState<{ file: string; line?: number; hit?: ProjectSearchHit } | null>(null), [editingFile, setEditingFile] = useState<string | null>(null);
+  function openRepositoryFile(file: string, line?: number, hit?: ProjectSearchHit) {
+    setSelected(''); setPage('manuscript'); setSidebar(false); setOpenFile({ file, line, hit });
   }
   async function compileDocument(file: string) {
     if (!project) return;
@@ -2919,7 +2929,7 @@ function App() {
   // A file picked in the Manuscript row's file menu opens in the source tab.
   useEffect(() => {
     if (!openFile || !project) return;
-    manuscriptSource.openFile(openFile.file, openFile.line); showManuscriptPanel('source'); setOpenFile(null);
+    manuscriptSource.openFile(openFile.file, openFile.line, openFile.hit); showManuscriptPanel('source'); setOpenFile(null);
   }, [openFile, project?.id]);
   useEffect(() => { setEditingFile(manuscriptSource.tab?.file || null); }, [manuscriptSource.tab?.file]);
   // New task's notes show on the manuscript's PDF, which comes back for them.
@@ -3563,8 +3573,13 @@ function App() {
     <button type="button" className="icon-button panel-toggle" data-panel-toggle aria-label={panels.hidden ? t('Show panels') : t('Hide panels')} title={panels.hidden ? t('Show panels') : t('Hide panels')} aria-expanded={!panels.hidden}
       onClick={() => panels.setHidden(!panels.hidden)}><Icon name={panels.hidden ? 'panelExpand' : 'panelCollapse'} size={18}/></button>
   </>;
+  function searchProjectFiles(query?: string) {
+    if (!project || !canSearch) return;
+    if (query !== undefined) searchPlaces.current.set(project.id, { query });
+    setPalette('files');
+  }
   const repositoryFiles = project && gitAvailable && !project.origin
-    ? <RepositoryFilesMenu key={project.id} api={api} projectId={project.id} version={`${manuscriptData.data?.build?.tree}:${manuscriptData.data?.build?.document}`} shownDocument={manuscriptData.data?.build?.document ?? manuscriptData.data?.document} editing={manuscriptOpen ? editingFile : null} canReveal={!isPlayground && (nativeFolders || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname))} onOpen={openRepositoryFile} onCompile={compileDocument} onChanged={() => window.dispatchEvent(new Event('papilot:manuscript'))}/>
+    ? <RepositoryFilesMenu key={project.id} api={api} projectId={project.id} version={`${manuscriptData.data?.build?.tree}:${manuscriptData.data?.build?.document}`} shownDocument={manuscriptData.data?.build?.document ?? manuscriptData.data?.document} editing={manuscriptOpen ? editingFile : null} canReveal={!isPlayground && (nativeFolders || ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname))} onSearch={canSearch ? searchProjectFiles : undefined} onOpen={openRepositoryFile} onCompile={compileDocument} onChanged={() => window.dispatchEvent(new Event('papilot:manuscript'))}/>
     : null;
   const buildProblemCount = shownManuscript?.build?.problems
     ? shownManuscript.build.problems.errors + shownManuscript.build.problems.warnings
@@ -3629,6 +3644,7 @@ function App() {
     onSwitchWorkspace: (id, openReview = false, allowArchived = false) => {
       void switchWorkspace(id, openReview, allowArchived);
     },
+    onSearchProject: canSearch ? searchProjectFiles : undefined,
     onOpenSource: () => {
       if (task && taskSource.tab) {
         if (!mobile) panels.reveal(TASK_SOURCE);
@@ -4022,7 +4038,13 @@ function App() {
 
     <CommandPalette
       open={commandPaletteOpen}
-      onClose={() => setCommandPaletteOpen(false)}
+      onClose={() => setPalette(null)}
+      onSearchProject={canSearch ? searchProjectFiles : undefined}
+      projectSearch={palette === 'files' && project && canSearch && <ProjectSearch key={project.id} api={api}
+        projectId={project.id} projectName={project.name} version={paperRevision}
+        initial={searchPlaces.current.get(project.id)} remember={place => searchPlaces.current.set(project.id, place)}
+        onBack={() => setPalette('commands')} onClose={() => setPalette(null)}
+        onOpen={hit => { setPalette(null); openRepositoryFile(hit.file, hit.line, hit); }}/>}
       rootGroups={paletteRootGroups}
       searchOnlyGroups={paletteSearchGroups}
       compactViewport={mobile}

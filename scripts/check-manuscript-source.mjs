@@ -38,6 +38,8 @@ Water H$_2$O and carbon CO$_2$ here.\\
 \end{document}
 `);
 fs.writeFileSync(intro, ORIGINAL);
+fs.writeFileSync(path.join(root, 'appendix.tex'), '\\section{Appendix}\nSee this result. \\label{sec:Appendix} \\label{sec:appendix}\n');
+fs.writeFileSync(path.join(root, 'sections/proof.tex'), '\\section{Proof}\\label{sec:Proof}\n');
 fs.writeFileSync(path.join(root, longName), '% stray null byte\0\n');
 git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@localhost');
 git('add', '.'); git('commit', '-qm', 'Paper');
@@ -181,6 +183,78 @@ try {
   });
   const flashed = () => page.evaluate(() => (window.flashedLines || []).join('\n'));
 
+  // The palette searches unopened files, including literal TeX commands.
+  const paletteInput = page.locator('.command-palette-input');
+  const projectSearch = page.locator('.project-search'), query = projectSearch.locator('input[type=search]');
+  const hits = projectSearch.locator('.project-search-hit');
+  await page.keyboard.press('ControlOrMeta+k');
+  await paletteInput.fill('Search project files');
+  await page.locator('.command-palette-item').filter({ hasText: 'Search project files' }).click();
+  await expect(query).toBeFocused();
+  await expect(projectSearch.getByRole('status')).toContainText('Unsaved changes are not searched.');
+  await query.fill('\\label{sec:');
+  await expect(hits).toHaveCount(3);
+  for (const file of ['appendix.tex', 'sections/proof.tex'])
+    await expect(projectSearch.locator('.project-search-file').filter({ hasText: file })).toBeVisible();
+  await shot('project-search');
+
+  // Keep the previous rows visible until the case-sensitive search returns.
+  const searchRoute = '**/api/projects/paper/files/search', heldSearch = Promise.withResolvers();
+  await page.route(searchRoute, async route => { await heldSearch.promise; await route.continue(); }, { times: 1 });
+  const upper = '\\label{sec:Appendix}', lower = '\\label{sec:appendix}';
+  try {
+    await Promise.all([page.waitForRequest(searchRoute), query.fill(upper)]);
+    await expect(hits).toHaveCount(3);
+    await expect(hits.first()).toBeVisible();
+    await query.press('Enter');
+    await expect(query).toBeFocused();
+  } finally { heldSearch.resolve(); }
+  await expect(hits).toHaveCount(1);
+
+  // The same line has two distinct matches for the lowercase query.
+  await query.fill(lower);
+  await expect(hits).toHaveCount(2);
+  const selectedSource = async value => {
+    await expect(projectSearch).toBeHidden();
+    await expect(tabs.getByRole('tab', { name: 'appendix.tex' })).toHaveAttribute('aria-selected', 'true');
+    await expect(field).toBeFocused();
+    await expect.poll(() => page.evaluate(() => document.getSelection()?.toString())).toBe(value);
+  };
+  await hits.first().click();
+  await selectedSource(upper);
+  await field.press('ControlOrMeta+Shift+f');
+  await expect(query).toHaveValue(lower);
+  await expect(hits.first()).toHaveAttribute('aria-selected', 'true');
+  await query.press('ArrowDown');
+  await expect(hits.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Enter');
+  await selectedSource(lower);
+  await field.press('ControlOrMeta+Shift+f');
+  await expect(hits.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await projectSearch.locator('.project-search-close').click();
+  await field.press('ControlOrMeta+f');
+  await expect(panel.locator('.cm-search input[name=search]')).toBeFocused();
+  await expect(query).toBeHidden();
+  await page.keyboard.press('Escape');
+  await close.click();
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await paletteInput.fill('%\\label{sec:Proof}');
+  await expect(query).toHaveValue('\\label{sec:Proof}');
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText('\\label{sec:Proof}');
+  await projectSearch.locator('.project-search-close').click();
+  const fileMenu = page.locator('.sidebar').getByRole('button', { name: /^Files/ });
+  await fileMenu.click();
+  await page.locator('.repo-search-button').click();
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('\\label{sec:Proof}');
+  await query.fill('');
+  await query.press('Backspace');
+  await expect(paletteInput).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(paletteInput).toBeHidden();
+
   // A non-UTF-8 comment can compile successfully but prevents opening the source.
   fs.writeFileSync(intro, Buffer.concat([Buffer.from('% café\n', 'latin1'), Buffer.from(ORIGINAL)]));
   const encodingError = 'Could not read “sections/intro.tex” as UTF-8. Check its encoding in a text editor, then save a UTF-8 copy.';
@@ -191,7 +265,6 @@ try {
   await shot('encoding-error');
   await close.click();
 
-  const fileMenu = page.locator('.sidebar').getByRole('button', { name: /^Files/ });
   await fileMenu.click();
   const files = page.getByRole('list', { name: 'Repository files' });
   const sections = files.getByRole('button', { name: 'sections', exact: true });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import type { BuildProblem, ManuscriptBuild, ManuscriptProblems, SourceCompletionContext, SourceFile, SourcePlace, SourceSave, TaskSourceSave } from '../shared.ts';
+import type { BuildProblem, ManuscriptBuild, ManuscriptProblems, ProjectSearchHit, SourceCompletionContext, SourceFile, SourcePlace, SourceSave, TaskSourceSave } from '../shared.ts';
 import type { PdfHandle, PdfPassage, Rect, Target } from './pdf-view.tsx';
 import type { CurrentChange, ReviewChanges } from '../../engine/src/web/review-events.ts';
 import type { SourceCodeEditor } from './source-codemirror.ts';
@@ -106,7 +106,7 @@ interface Edit {
 // mark, and lines to flash.
 // Lines to flash can still be on their way: they flash once known, unless
 // they turn out to be none.
-interface Reveal { lines: Lines; mark: boolean; caret: boolean; marks?: Lines[]; word?: [number, number]; flash?: Lines[] | Promise<Lines[] | null> }
+interface Reveal { lines: Lines; mark: boolean; caret: boolean; marks?: Lines[]; word?: [number, number]; hit?: ProjectSearchHit; flash?: Lines[] | Promise<Lines[] | null> }
 
 export function useSourceEdit({ api, projectId, taskId, version, build, head, pdf, liveFile, liveAll, onProblems, onLine, onShowInPdf, onTaskSaved, onDockBack, review }: {
   api: Api; projectId: string;
@@ -323,8 +323,8 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
     const reveal = pending.current;
     if (reveal) {
       pending.current = null;
-      // A file just shown opens at the place; one already open glides there.
-      view.reveal(reveal.lines, { mark: reveal.mark, caret: reveal.caret, marks: reveal.marks, word: reveal.word, smooth: !loaded });
+      // Search jumps to the exact column, even deep in a wrapped line.
+      view.reveal(reveal.lines, { ...reveal, smooth: !loaded && !reveal.hit });
       if (reveal.caret) view.focus();
       // A glide to the place ends before the lines flash.
       const flash = reveal.flash, owner = request.current;
@@ -863,9 +863,10 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
     /** Opens a file at lines, with `marks` within them standing out and flashing. */
     reveal: (file: string, lines: Lines, marks: Lines[], round?: number) => void openAt(file, { lines, mark: marking, caret: true, marks, flash: marks }, round),
     /** Opens a file at its start, or keeps the one open where it is; at a
-     *  line (0-based), shows that line. */
-    openFile: (file: string, line?: number) => {
-      if (line !== undefined) void openAt(file, { lines: [line, line + 1], mark: false, caret: true, flash: [[line, line + 1]] });
+     *  line (0-based), shows that line. A search hit selects just its text. */
+    openFile: (file: string, line?: number, hit?: ProjectSearchHit) => {
+      if (hit) void openAt(file, { lines: [hit.line, hit.line + 1], mark: false, caret: true, hit });
+      else if (line !== undefined) void openAt(file, { lines: [line, line + 1], mark: false, caret: true, flash: [[line, line + 1]] });
       else if (latest.current?.file?.file !== file || latest.current.state !== 'ready') void openAt(file, { lines: [0, 1], mark: false, caret: true });
     },
     passage: edit?.anchor ? { page: edit.anchor.page, marks: edit.anchor.marks } as PdfPassage : undefined,
