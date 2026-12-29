@@ -512,6 +512,8 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
       return hit ? openSource(hit.file, [hit.line, hit.line + 1]).then(source => ({ source })) : { source: null };
     }
     if (path === manuscript + '/source/place' && body === undefined) {
+      // The bundled PDF ships without a SyncTeX map. Local builds provide one.
+      if (query.has('revision') && !sync && build.key === pdfKey && query.get('key') === pdfKey) return { place: null, needsCompile: true };
       const place = query.get('key') === build.key && current() && sync
         ? sync.place(query.get('file')!, Number(query.get('start')), Number(query.get('end')), Number(query.get('near'))) : null;
       return { place };

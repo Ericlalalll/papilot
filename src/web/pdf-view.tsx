@@ -47,7 +47,8 @@ export type Rect = [number, number, number, number];
 export type { OutlineItem } from '../../engine/src/web/pdf-reader.ts';
 // `showPlace` scrolls a place into view and marks it briefly; with `keep`,
 // a place already in view is marked without moving the pages.
-export interface PdfHandle { goTo: (item: OutlineItem) => void; goToNote: (note: Annotation) => void; showPlace: (page: number, rect: Rect, options?: { keep?: boolean }) => void; focus: () => void; fitWidth: () => void; save: () => Promise<boolean>; takeNewNoteDraft: () => string | null }
+interface PlaceOptions { keep?: boolean; isCurrent?: () => boolean; recordOnLoad?: boolean }
+export interface PdfHandle { goTo: (item: OutlineItem) => void; goToNote: (note: Annotation) => void; showPlace: (page: number, rect: Rect, options?: PlaceOptions) => void; focus: () => void; fitWidth: () => void; save: () => Promise<boolean>; takeNewNoteDraft: () => string | null }
 // A touch selection also has its ends: the edge of its first and last word, with that line's top and bottom.
 // A passage quoted in an unsent chat message, numbered as in the message.
 export interface PdfComment { id: string; page: number; rects: Rect[]; number: number }
@@ -320,7 +321,7 @@ export const PdfView = forwardRef<PdfHandle, {
   // A place shown from elsewhere, such as a compilation problem, marked briefly.
   const [flash, setFlash] = useState<{ url: string; page: number; rect: Rect; id: number } | null>(null);
   // A place asked for while a new PDF opens is shown once its pages have a size.
-  const pagesReady = useRef(false), pendingPlace = useRef<{ url: string; page: number; rect: Rect; keep?: boolean } | null>(null);
+  const pagesReady = useRef(false), pendingPlace = useRef<{ url: string; page: number; rect: Rect; options?: PlaceOptions } | null>(null);
   const position = useRef<PdfPosition | null>(null);
   const jumpHistory = useRef<PdfJumpHistory>(emptyPdfHistory());
   const [jumpNav, setJumpNav] = useState({ canBack: false, canForward: false });
@@ -593,7 +594,8 @@ export const PdfView = forwardRef<PdfHandle, {
     container.current?.focus({ preventScroll: true });
     return true;
   }
-  function revealPlace(page: number, rect: Rect, options?: { keep?: boolean }, recordHistory = true) {
+  function revealPlace(page: number, rect: Rect, options?: PlaceOptions, recordHistory = true) {
+    if (options?.isCurrent && !options.isCurrent()) return;
     const div = tools.current?.viewer.getPageView(page)?.div, box = container.current;
     if (!div || !box) return;
     const pageBox = originalPageRect(div, cropRef.current), view = box.getBoundingClientRect();
@@ -659,7 +661,8 @@ export const PdfView = forwardRef<PdfHandle, {
     },
     showPlace(page, rect, options) {
       const { url } = latest.current;
-      if (!pagesReady.current || !container.current?.clientHeight || shownRef.current.url !== url) { pendingPlace.current = { url, page, rect, ...options }; return; }
+      if (!pagesReady.current || !container.current?.clientHeight || shownRef.current.url !== url) { pendingPlace.current = { url, page, rect, options }; return; }
+      pendingPlace.current = null;
       historyApiRef.current.revealPlace(page, rect, options, true);
     },
   }), []);
@@ -816,9 +819,14 @@ export const PdfView = forwardRef<PdfHandle, {
       const pending = pendingPlace.current;
       if (pending?.url !== latest.current.url) pendingPlace.current = null;
       else if (pending.url === shownRef.current.url) {
-        pendingPlace.current = null;
+        const generation = navGeneration.current;
         requestAnimationFrame(() => {
-          if (pending.url === latest.current.url && !pendingPlace.current) historyApiRef.current.revealPlace(pending.page, pending.rect, { keep: pending.keep }, false);
+          if (pendingPlace.current !== pending || !box.clientHeight || !pagesReady.current) return;
+          pendingPlace.current = null;
+          if (pending.url !== latest.current.url || generation !== navGeneration.current) return;
+          // Passive marks skip history on load. Explicit source jumps start at
+          // the restored reading position, just as they do in a visible reader.
+          historyApiRef.current.revealPlace(pending.page, pending.rect, pending.options, !!pending.options?.recordOnLoad);
         });
       }
     };

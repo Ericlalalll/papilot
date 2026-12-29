@@ -87,6 +87,8 @@ function readDraft(project: string, file: SourceFile): string | null {
   } catch { return null; }
 }
 
+export type SourceJump = (reader: PdfHandle) => void;
+
 interface Edit {
   // Where on the PDF the passage is, when it was picked there, and what of
   // it is highlighted: nothing once the author edits.
@@ -121,7 +123,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
   onProblems?: () => void;
   /** The author moved to a line (0-based) of the file, in the editor. */
   onLine?: (file: string, line: number) => void;
-  onShowInPdf?: (place: SourcePlace) => void;
+  onShowInPdf?: (jump: SourceJump) => void;
   /** A task's file was saved: the review after the save, and the line (0-based) the author is at. */
   onTaskSaved?: (state: unknown, file: string, line: number) => void;
   /** The author moved a popped-out editor back to the main window. */
@@ -577,16 +579,18 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
     const start = doc.lineAt(from).number - 1, end = doc.lineAt(Math.max(from, to - 1)).number;
     const near = latest.current?.anchor?.page ?? 0;
     const current = () => id === forwardRequest.current && owner === request.current && currentScope.current === scope
-      && shownBuild.current?.key === build.key && shownBuild.current?.current && latest.current?.file?.revision === file.revision
-      && view === editor.current?.view && view.state.doc === doc && view.state.selection.eq(selection) && actions.current.forward;
+      && shownBuild.current?.key === build.key && shownBuild.current?.current === true && shownBuild.current.status === 'ready'
+      && latest.current?.file?.revision === file.revision && view === editor.current?.view
+      && view.state.doc === doc && view.state.selection.eq(selection) && !!actions.current.forward;
     try {
       const query = new URLSearchParams({ key: build.key, file: file.file, revision: file.revision, start: String(start), end: String(end), near: String(near) });
-      const { place, stale } = await api<{ place: SourcePlace | null; stale?: boolean }>(`/projects/${projectId}/manuscript/source/place?${query}`);
+      const { place, stale, needsCompile } = await api<{ place: SourcePlace | null; stale?: boolean; needsCompile?: boolean }>(`/projects/${projectId}/manuscript/source/place?${query}`);
       if (!current()) return;
       if (stale) return update(value => ({ ...value, error: t('No PDF position was found for these lines.') }));
+      if (needsCompile) return setNotice(t('Compile this paper first.'));
       if (!place) return setNotice(t('No PDF position was found for these lines.'));
       update(value => ({ ...value, anchor: { ...place, marks: [] } }));
-      onShowInPdf(place);
+      onShowInPdf(reader => reader.showPlace(place.page, place.rect, { isCurrent: current, recordOnLoad: true }));
     } catch (error) { if (current()) setNotice(message(error)); }
   }
   actions.current.forward = canLocate ? () => void forwardSearch() : undefined;
@@ -833,7 +837,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
     moved.current = popout;
     editor.current?.focus();
   }, [popout]);
-  const touchBar = useTouchBar(), mac = isMacPlatform();
+  const touchBar = useTouchBar() && !popout, mac = isMacPlatform();
   const locate = canLocate && <button type="button" className="icon-button source-forward"
     aria-label={t('Show LaTeX source in PDF')} aria-keyshortcuts={mac ? 'Meta+Shift+Enter' : 'Control+Shift+Enter'}
     title={`${t('Show LaTeX source in PDF')} (${mac ? '⇧⌘Enter' : 'Ctrl+Shift+Enter'})`}
@@ -846,7 +850,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
       <Icon name="toolSource" size={14}/>
       <span className="popout-source-file" title={edit.file?.file}>{edit.file?.file || name}</span>
       {(dirty || edit.saving) && <span className="popout-source-dirty" title={t('Unsaved')}/>}
-      {!touchBar && locate}
+      {locate}
       <button type="button" className="button ghost compact" onClick={() => dockBack(true)}>{t('Move back to the main window')}</button>
     </header>
     {body}

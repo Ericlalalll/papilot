@@ -271,6 +271,8 @@ try {
   await panel.locator('.cm-line', { hasText: 'A separate paragraph' }).click({ position: { x: 20, y: 8 } });
   await page.keyboard.press('Shift+ArrowDown');
   await checkJump(() => page.keyboard.press('ControlOrMeta+Shift+Enter'), 6, 8, 2);
+  const pageNumber = page.getByRole('textbox', { name: 'Page number', exact: true });
+  await expect(pageNumber).toHaveValue('2');
   assert.equal(fs.readFileSync(intro, 'utf8'), movedSource);
   await shot('show-in-pdf');
 
@@ -281,8 +283,41 @@ try {
   await shot('locate-phone');
   await checkJump(() => locate.click(), 1, 2, 1);
   await shot('located-phone');
+  await expect(pageNumber).toHaveValue('1');
+  await page.getByRole('button', { name: 'Back in PDF', exact: true }).click();
+  await expect(pageNumber).toHaveValue('2');
+  await page.getByRole('button', { name: 'Forward in PDF', exact: true }).click();
+  await expect(pageNumber).toHaveValue('1');
   await page.setViewportSize(viewport);
   await page.emulateMedia({ colorScheme: 'light' });
+  await close.click();
+
+  // The source can change after the position arrives but before the PDF does.
+  await page.getByRole('button', { name: 'Uncommitted', exact: true }).click();
+  await expect(page.locator('.review-frame')).toBeVisible();
+  await fileMenu.click();
+  await files.getByRole('button', { name: 'intro.tex', exact: true }).click();
+  await panel.locator('.cm-line', { hasText: 'An opening paragraph' }).click();
+  const download = Promise.withResolvers();
+  const pdfRoute = /\/manuscript\.pdf\?/;
+  await page.route(pdfRoute, async route => { await download.promise; await route.continue(); }, { times: 1 });
+  try {
+    await Promise.all([page.waitForRequest(pdfRoute), locate.click()]);
+    await panel.locator('.cm-line', { hasText: 'A separate paragraph' }).click();
+  } finally { download.resolve(); }
+  await expect(word('opening')).toBeInViewport();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('.problem-flash').count(), 0, 'moving the cursor cancels the queued mark');
+
+  // A separate source window keeps its own toolbar when the workspace narrows.
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'), tabs.getByRole('button', { name: 'Open in a new window', exact: true }).click(),
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('.sidebar')).toBeHidden();
+  await checkJump(() => popup.getByRole('button', { name: 'Show LaTeX source in PDF', exact: true }).click(), 6, 7, 2);
+  await page.setViewportSize(viewport);
+  await popup.getByRole('button', { name: 'Move back to the main window', exact: true }).click();
   await close.click();
 
   fs.writeFileSync(intro, movedSource.replace('A separate paragraph about pelicans.\nPelicans glide over the water.\n', ''));

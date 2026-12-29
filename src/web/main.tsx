@@ -22,7 +22,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ignorePattern, uncommittedFiles } from '../commit.ts';
 import { effectiveServiceTier, modelServiceTier, normalizeFavoriteModels, AGENT_IDS, isAgentId, isManualAgent, isTaskReviewNote, taskFinished } from '../shared.ts';
-import type { ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, SourcePlace, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TaskCommitReview, TimelineItem } from '../shared.ts';
+import type { ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TaskCommitReview, TimelineItem } from '../shared.ts';
 import { SkillPicker, skillName } from './skills.tsx';
 import { reviewDraft, useReviewDraft, reviewSubmission } from './review-draft.ts';
 import { ComposerDraft, sendsMessage, taskTitle, pendingReviewFeedback } from './composer.ts';
@@ -57,7 +57,7 @@ import { ConnectSignInGate, type ConnectSessionBootstrap } from './connect/sign-
 import { NewPaperDialog } from './new-paper-dialog.tsx';
 import { CompileButton } from './compile-button.tsx';
 import { ProblemsButton, fixRequest, type ProblemsHandle } from './build-problems.tsx';
-import { useSourceEdit } from './source-panel.tsx';
+import { type SourceJump, useSourceEdit } from './source-panel.tsx';
 import type { OpenSource, ReviewChanges } from '../../engine/src/web/review-events.ts';
 import { useTheme } from './theme.tsx';
 import { SettingsDialog, type SettingsInitialPage } from './settings.tsx';
@@ -925,7 +925,7 @@ function PreparingTask({ task }: { task: Task }) {
 type ManuscriptPanel = 'pdf' | 'task' | 'source';
 // What the page asks of the manuscript: saving its notes before leaving, and
 // showing a note or a source location on the PDF.
-type ManuscriptHandle = NotesHandle & { show: (note: Annotation) => void; showSource: (place: SourcePlace) => void };
+type ManuscriptHandle = NotesHandle & { show: (note: Annotation) => void; showSource: (jump: SourceJump) => void };
 // The manuscript's pages: its PDF, or its uncommitted changes. New task and
 // the source editor are panels beside it (panel-groups.tsx), which the page
 // owns so that they stay while a task is open.
@@ -966,14 +966,14 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const notesPanel = useRef<NotesHandle>(null);
   // A project can reopen in Uncommitted before the lazy PDF reader has loaded.
   // Hand the jump to that reader on mount. It waits for the pages to have a size.
-  const pendingSource = useRef<{ key: string; place: SourcePlace } | null>(null);
+  const pendingSource = useRef<SourceJump | null>(null);
   const attachPdf = useCallback((reader: PdfHandle | null) => {
     pdf.current = reader;
     if (!reader) return;
     const jump = pendingSource.current;
     pendingSource.current = null;
-    if (jump && jump.key === build?.key && build.current) reader.showPlace(jump.place.page, jump.place.rect);
-  }, [pdf, build?.key, build?.current]);
+    jump?.(reader);
+  }, [pdf]);
   const markdownDoc = Boolean(project.origin || (build?.document && isMarkdown(build.document)));
   const typstLiveUrl = useTypstLivePreview({ projectId: project.id, document: build?.document, buildKey: build?.key, draft: source.draft, token });
   useImperativeHandle(navigationGuard, () => ({ save: async () => {
@@ -981,10 +981,10 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     if (docView.current && !await docView.current.save()) return false;
     if (notesPanel.current && !await notesPanel.current.save()) return false;
     return true;
-  }, show: note => void show(note), showSource: place => {
-    if (pdf.current) pdf.current.showPlace(place.page, place.rect);
+  }, show: note => void show(note), showSource: jump => {
+    if (pdf.current) jump(pdf.current);
     else if (build?.key) {
-      pendingSource.current = { key: build.key, place };
+      pendingSource.current = jump;
       setMode('pdf');
     }
     if (phone()) setView('pdf');
@@ -2764,9 +2764,9 @@ function App() {
         requestAnimationFrame(open);
       });
     },
-    onShowInPdf: manuscriptOpen ? place => {
+    onShowInPdf: manuscriptOpen ? jump => {
       panels.setFilled(null);
-      manuscriptNavigationGuard.current?.showSource(place);
+      manuscriptNavigationGuard.current?.showSource(jump);
     } : undefined,
     onLine: (file, line) => {
       if (manuscriptMode.current === 'changes') manuscriptReview.current?.select(file, line);

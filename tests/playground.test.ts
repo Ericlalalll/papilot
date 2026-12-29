@@ -321,6 +321,7 @@ test('the editable tour starts clean, saves against HEAD and resets drafts and P
   assert.equal(original.base, original.text);
   assert.deepEqual(await api(edit + '/locate', note), { source: null });
   assert.deepEqual(await api(edit + '/place?key=paper-hash&file=main.tex&start=0&end=1'), { place: null });
+  assert.deepEqual(await api(edit + '/place?key=paper-hash&file=main.tex&start=0&end=1&revision=' + original.revision), { place: null, needsCompile: true });
   const text = original.text.replace('The author decides.', 'The author chooses.');
   const line = text.split('\n').indexOf('The author chooses.');
   const saved = await api<SourceSave>(edit, { ...original, text });
