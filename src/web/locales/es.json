@@ -742,6 +742,7 @@
   "Enable shortcut: {action}": "Activar atajo: {action}",
   "Ended chore mode": "Salió del modo de tareas",
   "Enter URL, DOI, arXiv ID, or search…": "Introduce una URL, DOI, ID de arXiv o búsqueda…",
+  "Enter a single line of up to {max} characters.": "Introduce una sola línea de hasta {max} caracteres.",
   "Enter a theme name.": "Introduce un nombre para el tema.",
   "Enter manually": "Introducir manualmente",
   "Enter the verification code sent to {email}.": "Introduce el código de verificación enviado a {email}.",

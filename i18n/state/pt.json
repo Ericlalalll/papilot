@@ -2787,6 +2787,11 @@
     "textHash": "55f3745a9c89ec30c9d234e280861e52bad7a7a1ad319b4ac6714e8dda57294f",
     "model": "gemini-4-argon-medium"
   },
+  "Enter a single line of up to {max} characters.": {
+    "revision": "eef61773c5b87336b7b934429804b20d41b281eae9713506d4e716c93fe3ebfd",
+    "textHash": "c5fb427c5bc5d1b77298bb2e73fa7a8de4033565187094e19b81d65d3376f35e",
+    "model": "codex"
+  },
   "Enter manually": {
     "revision": "c316adc564411396d1a99f747320635a46264b4acad0d1073e8cd8da601c2152",
     "textHash": "2da1e092cc48f5dea12ee44decab02ea76d687514ceb890a6a202e3847996121",

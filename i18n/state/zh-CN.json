@@ -890,6 +890,11 @@
     "textHash": "ae4c7e5d55b129fc7f30677ee24dddbbd925ed9c4bddbd0839c1e30dcca8a0e9",
     "model": "gemini-4-argon-medium"
   },
+  "Enter a single line of up to {max} characters.": {
+    "revision": "c805660c65ab58ba5c795ec52b77240b3ab2887d9619ed9b8b6e97edd86fe755",
+    "textHash": "0e821b5b7de795879b80e7c14860ab7c7b4800a60f89219fcd2fb3cea18414d1",
+    "model": "codex"
+  },
   "Enter manually": {
     "revision": "a1ad10d1b6aa7bdc18606b3c431ca2385c9f4e3813ab69d4fd7e5c18de68f567",
     "textHash": "c6dd40c3fcc3117392ea94048b73292ea28c4213d6340f08f2f0a1593b1b2e40",

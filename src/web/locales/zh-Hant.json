@@ -742,6 +742,7 @@
   "Enable shortcut: {action}": "啟用捷徑：{action}",
   "Ended chore mode": "結束了雜務模式",
   "Enter URL, DOI, arXiv ID, or search…": "輸入網址、DOI、arXiv ID 或搜尋…",
+  "Enter a single line of up to {max} characters.": "請輸入單行搜尋詞，最多 {max} 個字元。",
   "Enter a theme name.": "請輸入主題名稱。",
   "Enter manually": "手動輸入",
   "Enter the verification code sent to {email}.": "請輸入傳送至 {email} 的驗證碼。",

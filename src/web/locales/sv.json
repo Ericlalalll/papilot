@@ -742,6 +742,7 @@
   "Enable shortcut: {action}": "Aktivera genväg: {action}",
   "Ended chore mode": "Avslutade sysslomläget",
   "Enter URL, DOI, arXiv ID, or search…": "Ange URL, DOI, arXiv-ID eller sök…",
+  "Enter a single line of up to {max} characters.": "Ange en enda rad med högst {max} tecken.",
   "Enter a theme name.": "Ange ett temanamn.",
   "Enter manually": "Ange manuellt",
   "Enter the verification code sent to {email}.": "Ange verifieringskoden som skickades till {email}.",

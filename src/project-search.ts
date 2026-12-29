@@ -1,7 +1,7 @@
 import type { ProjectSearchHit, ProjectSearchResult } from './shared.ts';
 
 export const PROJECT_SEARCH_LIMIT = 500, PROJECT_QUERY_LIMIT = 4096;
-export const isProjectSource = (file: string) => /\.(?:tex|ltx|bib|sty|cls|tikz|bst|bbx|cbx|lbx|clo|dtx|ins|def|pgf|typ|md|txt)$/i.test(file);
+export const isProjectSource = (file: string) => /\.(?:tex|ltx|bib|sty|cls|tikz|bst|bbx|cbx|lbx|clo|dtx|ins|def|pgf|typ|md|markdown|txt)$/i.test(file);
 export const validProjectQuery = (query: unknown): query is string =>
   typeof query === 'string' && query.length > 0 && query.length <= PROJECT_QUERY_LIMIT && !/[\0\r\n]/.test(query);
 

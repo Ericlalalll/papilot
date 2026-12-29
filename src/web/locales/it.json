@@ -742,6 +742,7 @@
   "Enable shortcut: {action}": "Abilita scorciatoia: {action}",
   "Ended chore mode": "Ha chiuso la modalità attività",
   "Enter URL, DOI, arXiv ID, or search…": "Inserisci URL, DOI, ID arXiv o cerca…",
+  "Enter a single line of up to {max} characters.": "Inserisci una sola riga di massimo {max} caratteri.",
   "Enter a theme name.": "Inserisci un nome per il tema.",
   "Enter manually": "Inserisci manualmente",
   "Enter the verification code sent to {email}.": "Inserisci il codice di verifica inviato a {email}.",

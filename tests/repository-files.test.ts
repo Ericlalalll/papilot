@@ -163,7 +163,7 @@ test('project source search finds literal LaTeX across saved files, excluding ig
 test('Typst, Markdown and plain-text search hits open in the source editor', async () => {
   const f = await setup();
   try {
-    const files = ['README.md', 'notes.TXT', 'paper.typ'];
+    const files = ['README.md', 'appendix.markdown', 'notes.TXT', 'paper.typ'];
     for (const file of files) fs.writeFileSync(path.join(f.repo, file), 'Study <sec:intro>\n');
     const { hits } = await searchRepositoryFiles(f.repo, '<sec:intro>');
     assert.deepEqual(hits.map(hit => hit.file), files);

@@ -742,6 +742,7 @@
   "Enable shortcut: {action}": "단축키 활성화: {action}",
   "Ended chore mode": "잡무 모드를 종료했습니다",
   "Enter URL, DOI, arXiv ID, or search…": "URL, DOI, arXiv ID 또는 검색어 입력…",
+  "Enter a single line of up to {max} characters.": "한 줄에 {max}자 이내로 입력하세요.",
   "Enter a theme name.": "테마 이름을 입력하세요.",
   "Enter manually": "직접 입력",
   "Enter the verification code sent to {email}.": "{email}(으)로 전송된 인증 코드를 입력하세요.",

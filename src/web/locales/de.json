@@ -742,6 +742,7 @@
   "Enable shortcut: {action}": "Tastenkürzel aktivieren: {action}",
   "Ended chore mode": "Aufräummodus beendet",
   "Enter URL, DOI, arXiv ID, or search…": "URL, DOI, arXiv-ID oder Suche eingeben…",
+  "Enter a single line of up to {max} characters.": "Gib eine einzelne Zeile mit höchstens {max} Zeichen ein.",
   "Enter a theme name.": "Geben Sie einen Designnamen ein.",
   "Enter manually": "Manuell eingeben",
   "Enter the verification code sent to {email}.": "Gib den Bestätigungscode ein, der an {email} gesendet wurde.",

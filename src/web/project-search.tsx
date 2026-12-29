@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProjectSearchHit, ProjectSearchResult } from '../shared.ts';
-import { PROJECT_QUERY_LIMIT } from '../project-search.ts';
+import { PROJECT_QUERY_LIMIT, validProjectQuery } from '../project-search.ts';
 import { Icon } from './icons.tsx';
 import { t, tn } from './i18n.ts';
 import './project-search.css';
@@ -37,8 +37,10 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
     query: string; version?: number; retry: number; data: ProjectSearchResult | 'error';
   }>();
   // Keep the last list visible while typing, but never navigate to a stale hit.
-  const pending = !!query && (result?.query !== query || result.version !== version || result.retry !== retry);
-  const data = query ? result?.data : undefined;
+  const searchable = validProjectQuery(query);
+  const invalid = !!query && !searchable;
+  const pending = searchable && (result?.query !== query || result.version !== version || result.retry !== retry);
+  const data = searchable ? result?.data : undefined;
   const hits = data && data !== 'error' ? data.hits : undefined;
 
   useEffect(() => {
@@ -47,7 +49,7 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
   }, []);
 
   useEffect(() => {
-    if (!query) return;
+    if (!searchable) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -58,7 +60,7 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
       }
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [api, projectId, query, caseSensitive, retry, version]);
+  }, [api, projectId, query, searchable, caseSensitive, retry, version]);
 
   const groups = useMemo(() => {
     const files = new Map<string, number[]>();
@@ -96,6 +98,7 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
       <Icon name="search" size={17}/>
       <input ref={input} id={id} type="search" role="combobox" aria-autocomplete="list" aria-expanded="true"
         aria-controls={id + '-results'} aria-activedescendant={active && id + '-' + index}
+        aria-invalid={invalid} aria-describedby={invalid ? id + '-error' : undefined}
         autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} placeholder={t('Search source files…')}
         maxLength={PROJECT_QUERY_LIMIT} value={query} onChange={e => update({ query: e.target.value })}
         onKeyDown={event => {
@@ -104,7 +107,8 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
             event.preventDefault();
             event.stopPropagation();
             onClose();
-          } else if (event.key === 'Backspace' && !query) {
+          } else if (event.key === 'Backspace' && !query && !event.repeat &&
+            !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
             event.preventDefault();
             onBack();
           } else if (event.key === 'Enter') {
@@ -120,7 +124,9 @@ export function ProjectSearch({ api, projectId, projectName, version, initial, r
     </div>
     <div className="project-search-status" role="status">
       {active && <span>{index + 1} / {hits?.length}</span>}
-      {!query ? t('Search saved source files in this project.') : pending ? t('Searching…')
+      {!query ? t('Search saved source files in this project.')
+        : invalid ? <div id={id + '-error'}>{t('Enter a single line of up to {max} characters.', { max: PROJECT_QUERY_LIMIT })}</div>
+        : pending ? t('Searching…')
         : data === 'error' ? <>{t('Could not search project files.')} <button type="button" onClick={() => { setRetry(n => n + 1); input.current?.focus(); }}>{t('Retry')}</button></>
         : data && <>
           {data.hits.length ? tn(data.hits.length, '{n} match', '{n} matches') + ' · ' + tn(groups.size, '{n} file', '{n} files') : !data.truncated && t('No matches')}

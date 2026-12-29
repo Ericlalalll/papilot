@@ -133,6 +133,7 @@ await context.route('**/api/**', route => {
   if (url.pathname.endsWith('/manuscript/evidence')) return json({ key: 'k1', marks: [], running: false });
   if (url.pathname.endsWith('/items')) return json({ items: [] });
   if (url.pathname.endsWith('/files')) return json({ document: 'main.tex', files: ['main.tex', 'refs.bib'] });
+  if (url.pathname.endsWith('/files/search')) return json({ hits: [], truncated: false });
   if (url.pathname.endsWith('/skills')) return json({ skills });
   if (url.pathname.endsWith('/note-results')) return json({ notes: [] });
   if (url.pathname.endsWith('/git')) return json({ remote: false, branch: 'main', upstream: null, ahead: 0, behind: 0, head: 'abc1234', files: [{ path: 'main.tex', lines: '+4 -1' }] });
@@ -194,6 +195,24 @@ try {
   assert.ok(lightMetrics.textAlignDelta <= 1, `Header input text and list title should align (delta=${lightMetrics.textAlignDelta}px)`);
 
   await page.screenshot({ path: 'test-results/command-palette-light.png' });
+
+  // A query pasted with the % shortcut bypasses the search field's native maxlength.
+  const projectInput = palette.locator('.project-search input'), status = palette.locator('.project-search-status');
+  await input.fill('%' + 'x'.repeat(4097));
+  await expect(projectInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(status).toContainText('Enter a single line of up to 4,096 characters.');
+  await projectInput.fill('x'.repeat(4096));
+  await expect(status).toContainText('No matches');
+  // Holding Backspace to erase the last character stays in search.
+  await projectInput.fill('x');
+  await page.keyboard.down('Backspace');
+  await page.keyboard.down('Backspace');
+  await page.keyboard.up('Backspace');
+  await expect(projectInput).toHaveValue('');
+  await projectInput.press('Control+Backspace');
+  await expect(projectInput).toBeFocused();
+  await projectInput.press('Backspace');
+  await expect(input).toBeFocused();
 
   // 1b. Scrolling to bottom then typing a broad query must reset scrollTop to 0 so the active first item stays visible
   const scrolledThenTyped = await palette.evaluate(el => {
