@@ -1035,7 +1035,11 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const reloadGit = () => void api<GitStatus>(`/projects/${project.id}/git`).then(onGit, () => undefined);
   const commitButton = uncommitted.length > 0 && <button type="button" className="button primary commit-all" title={t('Commit all uncommitted changes')} onClick={() => setCommitting(true)}><Icon name="commit" size={14}/><span>{t('Commit…')}</span></button>;
   const [outline, setOutline] = useState<OutlineItem[]>([]), [section, setSection] = useState(-1);
-  const switcher = <>{navigation}<ModeSwitch mode={mode} onMode={async value => { if (await closeReadingNotes()) setMode(value); }}/>
+  const switcher = <>{navigation}<ModeSwitch mode={mode} onMode={async value => {
+    if (!await closeReadingNotes()) return;
+    source.cancelForwardSearch();
+    setMode(value);
+  }}/>
   </>;
   const numbered = notes.map((note, index) => ({ note, number: index + 1 }));
   const isPhone = useMedia('(max-width: 680px)');
@@ -2906,6 +2910,7 @@ function App() {
   // come forward among the panels.
   function showManuscriptPanel(panel: 'task' | 'source', focus = false) {
     const tab = panel === 'task' ? NEW_TASK : SOURCE;
+    if (mobile && panel === 'task') manuscriptSource.cancelForwardSearch();
     setManuscriptView(panel);
     if (!mobile) panels.reveal(tab);
     if (focus) requestAnimationFrame(() => panels.documents().map(doc => doc.querySelector<HTMLElement>(`[data-tab="${tab}"] [role=tab]`)).find(Boolean)?.focus());
@@ -3150,7 +3155,7 @@ function App() {
   const manuscriptNavigation = manuscriptOpen && project && <>
     <div className="view-selector manuscript-view-selector" role="group" aria-label={t('Manuscript view')}>
           <button aria-label={isMarkdownDoc ? t('Document') : 'PDF'} data-notes-home="pdf" aria-pressed={manuscriptView === 'pdf'} onClick={() => setManuscriptView('pdf')}><Icon name={isMarkdownDoc ? 'paper' : 'pdf'} size={16}/><span>{isMarkdownDoc ? t('Document') : 'PDF'}</span></button>
-          <button aria-label={t('New task')} data-task-home aria-pressed={manuscriptView === 'task'} onClick={() => { setManuscriptView('task'); setRegion(false); }}><Icon name="compose" size={16}/><span>{t('New task')}</span>{noteSelection.selected.length > 0 && <b className="view-count" aria-hidden="true">{noteSelection.selected.length}</b>}</button>
+          <button aria-label={t('New task')} data-task-home aria-pressed={manuscriptView === 'task'} onClick={() => { showManuscriptPanel('task'); setRegion(false); }}><Icon name="compose" size={16}/><span>{t('New task')}</span>{noteSelection.selected.length > 0 && <b className="view-count" aria-hidden="true">{noteSelection.selected.length}</b>}</button>
         </div>
     {manuscriptView === 'pdf' && <div className="workspace-nav-end">{manuscriptTools}{manuscriptShare}</div>}
   </>;

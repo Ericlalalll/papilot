@@ -319,22 +319,77 @@ try {
   await page.setViewportSize(viewport);
   await popup.getByRole('button', { name: 'Move back to the main window', exact: true }).click();
 
+  // Hold the manual lookup while the reader or the author does something else.
+  const delayedJump = async action => {
+    const reply = Promise.withResolvers();
+    const manual = /\/manuscript\/source\/place\?.*revision=/;
+    const hold = async route => { await reply.promise; await route.continue(); };
+    await page.route(manual, hold);
+    const response = page.waitForResponse(manual);
+    try {
+      await Promise.all([page.waitForRequest(manual), locate.click()]);
+      await action();
+    } finally { reply.resolve(); }
+    await (await response).finished();
+    await page.unroute(manual, hold);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+
   // Page navigation after a source request takes priority over its late reply.
   await panel.locator('.cm-line', { hasText: 'A separate paragraph' }).click();
   await expect(page.locator('.problem-flash')).toHaveCount(0);
-  const reply = Promise.withResolvers();
-  await page.route(placeRoute, async route => { await reply.promise; await route.continue(); }, { times: 1 });
-  const response = page.waitForResponse(placeRoute);
-  try {
-    await Promise.all([page.waitForRequest(placeRoute), locate.click()]);
+  await delayedJump(async () => {
     await pageNumber.fill('1');
     await pageNumber.press('Enter');
     await expect(word('opening')).toBeInViewport();
-  } finally { reply.resolve(); }
-  await (await response).finished();
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  });
   assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not override page navigation');
   await expect(pageNumber).toHaveValue('1');
+
+  // A queued automatic mark for a save on page 2 must yield to a manual
+  // request for page 1 even if the new PDF arrives before the manual reply.
+  const savedPdf = Promise.withResolvers();
+  const holdPdf = async route => { await savedPdf.promise; await route.continue(); };
+  await page.route(pdfRoute, holdPdf);
+  try {
+    await watchFlashes();
+    await panel.locator('.cm-line', { hasText: 'A closing paragraph' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.insertText(' Egrets.');
+    await Promise.all([page.waitForRequest(pdfRoute, { timeout: 60000 }), field.press('ControlOrMeta+s')]);
+    await expect.poll(flashed, { timeout: 30000 }).toContain('Egrets.');
+    await panel.locator('.cm-line', { hasText: 'An opening paragraph' }).click();
+    await delayedJump(async () => {
+      savedPdf.resolve();
+      await expect(word('Egrets')).toBeVisible();
+    });
+    await expect(page.locator('.page[data-page-number="1"] .problem-flash')).toBeInViewport();
+  } finally { savedPdf.resolve(); await page.unroute(pdfRoute, holdPdf); }
+  await expect(page.locator('.problem-flash')).toHaveCount(0);
+  await delayedJump(async () => {
+    await page.locator('.pdf-container').hover();
+    await page.mouse.wheel(0, 1600);
+    await expect(pageNumber).toHaveValue('2');
+  });
+  assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not undo scrolling');
+  await delayedJump(async () => {
+    const box = page.locator('.pdf-container');
+    const before = await box.evaluate(el => el.scrollTop);
+    await box.press('Shift+Space');
+    await expect.poll(() => box.evaluate(el => el.scrollTop)).toBeLessThan(before);
+  });
+  assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not undo keyboard scrolling');
+
+  // Changing views while a lookup is in flight must leave the new view open.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const newTask = page.locator('.manuscript-view-selector [data-task-home]');
+  await delayedJump(() => newTask.click());
+  await expect(newTask).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize(viewport);
+  await delayedJump(() => page.getByRole('button', { name: 'Uncommitted', exact: true }).click());
+  await expect(page.locator('.review-frame')).toBeVisible();
+  await page.locator('.pdf-modes').getByRole('button', { name: 'PDF', exact: true }).click();
+  await expect(word('pelicans')).toBeVisible();
   await close.click();
 
   fs.writeFileSync(intro, movedSource.replace('A separate paragraph about pelicans.\nPelicans glide over the water.\n', ''));

@@ -773,7 +773,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
       if (!place || !pdf?.current) { editor.current?.flash([[start, end]]); return; }
       const anchor = { page: place.page, rect: place.rect, marks: [] };
       update(value => ({ ...value, anchor }));
-      pdf.current.showPlace(place.page, place.rect, { keep: true });
+      pdf.current.showPlace(place.page, place.rect, { keep: true, isCurrent: showing });
       editor.current?.flash([[start, end]]);
     } catch { if (showing()) editor.current?.flash([[start, end]]); }
   }

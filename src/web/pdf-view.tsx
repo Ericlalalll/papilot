@@ -892,9 +892,14 @@ export const PdfView = forwardRef<PdfHandle, {
     });
     // Trackpad pinches arrive as ctrl+wheel; touch pinches are handled here so
     // the page zooms instead of the whole workspace.
+    // Cancel outstanding lookups on user input. A scroll event alone could be
+    // the reader restoring its position as the new pages acquire a size.
     const wheel = (e: WheelEvent) => {
       clearSmoothTarget();
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (!e.ctrlKey && !e.metaKey) {
+        if (e.deltaX || e.deltaY) latest.current.onNavigate?.();
+        return;
+      }
       e.preventDefault(); viewer.updateScale({ drawingDelay: 250, scaleFactor: Math.exp(-e.deltaY / 100), origin: [e.clientX, e.clientY] });
     };
     const clearSmooth = () => clearSmoothTarget();
@@ -903,6 +908,7 @@ export const PdfView = forwardRef<PdfHandle, {
     const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const touchStart = (e: TouchEvent) => { clearSmoothTarget(); if (e.touches.length === 2) pinch = spread(e.touches); };
     const touchMove = (e: TouchEvent) => {
+      if (e.touches.length === 1) latest.current.onNavigate?.();
       if (pinch === null || e.touches.length !== 2) return;
       e.preventDefault();
       const distance = spread(e.touches);
@@ -978,6 +984,7 @@ export const PdfView = forwardRef<PdfHandle, {
     let pan: { id: number; x: number; y: number; left: number; top: number } | null = null;
     const panStart = (event: PointerEvent) => {
       if (toolRef.current !== 'hand' || event.button !== 0 || event.pointerType === 'touch' || (event.target as Element).closest('button,a,input,textarea,select,.pdf-note-card')) return;
+      latest.current.onNavigate?.();
       event.preventDefault(); spaceRef.current.used = true;
       pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: box.scrollLeft, top: box.scrollTop };
       box.setPointerCapture(event.pointerId); box.classList.add('panning');
@@ -1174,8 +1181,12 @@ export const PdfView = forwardRef<PdfHandle, {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey || latest.current.readOnly || latest.current.suspended || !container.current?.clientHeight) return;
       const focus = document.activeElement;
       if (typing(event.target) || focus?.closest('.pdf-peek') || (focus && focus !== document.body && !root.current?.contains(focus)) || dialogOwnsKeys(root.current)) return;
+      if (focus === container.current && ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key))
+        latest.current.onNavigate?.();
       if (event.key === ' ') {
-        if (focus?.closest('button,a,[role="button"]') || toolRef.current === 'hand' && !spaceRef.current.held) return;
+        if (focus?.closest('button,a,[role="button"]')) return;
+        latest.current.onNavigate?.();
+        if (toolRef.current === 'hand' && !spaceRef.current.held) return;
         event.preventDefault();
         if (!event.repeat && !spaceRef.current.held) { spaceRef.current.used = false; setSpaceHand(true); }
         return;
