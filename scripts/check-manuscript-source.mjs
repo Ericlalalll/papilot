@@ -451,11 +451,18 @@ try {
     await page.mouse.move(x, bottom - 40, { steps: 6 });
     await page.mouse.up();
   };
-  for (const scroll of [async () => { await reader.hover(); await page.mouse.wheel(0, 1600); }, dragScrollbar, () => reader.press('Control+End')]) {
+  for (const scroll of [
+    async () => { await reader.hover(); await page.mouse.wheel(0, 1600); },
+    dragScrollbar,
+    () => reader.press('Control+End'),
+    // Keep the text layer focused as it is after clicking a page. reader.press would refocus the container.
+    async () => { await word('opening').click(); await page.keyboard.press('Control+End'); },
+  ]) {
     await reader.press('Home');
     await expect.poll(() => reader.evaluate(el => el.scrollTop)).toBe(0);
     await delayedJump(async () => { await scroll(); await expect(pageNumber).toHaveValue('2'); });
     assert.equal(await page.locator('.problem-flash').count(), 0, 'a late reply must not undo scrolling');
+    await expect(pageNumber).toHaveValue('2');
   }
   await delayedJump(async () => {
     const before = await reader.evaluate(el => el.scrollTop);
