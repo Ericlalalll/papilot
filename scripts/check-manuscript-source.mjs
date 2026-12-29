@@ -165,8 +165,12 @@ try {
   await anchorButton.click(); await expect(anchorRow.locator('.pdf-anchor-page')).toHaveText('2');
   await anchors.press('Escape');
 
-  // From a file opened directly, jump to a cursor on page 1 and then a
-  // selection on page 2 without changing the manuscript.
+  // Reopen in Changes so the first jump has to load the PDF reader.
+  // It must reach the cursor on page 1 without a second click.
+  await page.getByRole('button', { name: 'Changes', exact: true }).click();
+  await expect(page.locator('.review-frame')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.review-frame')).toBeVisible();
   const placeRoute = /\/manuscript\/source\/place\?/;
   const locate = page.getByRole('button', { name: 'Show LaTeX source in PDF', exact: true });
   const checkJump = async (action, start, end, number) => {
@@ -180,6 +184,7 @@ try {
   await files.getByRole('button', { name: 'intro.tex', exact: true }).click();
   await panel.locator('.cm-line', { hasText: 'An opening paragraph' }).click();
   await checkJump(() => locate.click(), 1, 2, 1);
+  await shot('show-in-pdf-from-changes');
   await panel.locator('.cm-line', { hasText: 'A separate paragraph' }).click({ position: { x: 20, y: 8 } });
   await page.keyboard.press('Shift+ArrowDown');
   await checkJump(() => page.keyboard.press('ControlOrMeta+Shift+Enter'), 6, 8, 2);

@@ -964,6 +964,16 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   useEffect(() => { if (notesRequest) { showMode('pdf'); setReadingNotes(true); } }, [notesRequest]);
   useEffect(() => { if (returnedPlace) showMode('pdf'); }, [returnedPlace]);
   const notesPanel = useRef<NotesHandle>(null);
+  // A project can reopen in Changes before the lazy PDF reader has loaded.
+  // Hand the jump to that reader on mount. It waits for the pages to have a size.
+  const pendingSource = useRef<{ key: string; place: SourcePlace } | null>(null);
+  const attachPdf = useCallback((reader: PdfHandle | null) => {
+    pdf.current = reader;
+    if (!reader) return;
+    const jump = pendingSource.current;
+    pendingSource.current = null;
+    if (jump && jump.key === build?.key && build.current) reader.showPlace(jump.place.page, jump.place.rect);
+  }, [pdf, build?.key, build?.current]);
   const markdownDoc = Boolean(project.origin || (build?.document && isMarkdown(build.document)));
   const typstLiveUrl = useTypstLivePreview({ projectId: project.id, document: build?.document, buildKey: build?.key, draft: source.draft, token });
   useImperativeHandle(navigationGuard, () => ({ save: async () => {
@@ -971,11 +981,12 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     if (docView.current && !await docView.current.save()) return false;
     if (notesPanel.current && !await notesPanel.current.save()) return false;
     return true;
-  }, show: note => void show(note), showSource: ({ page, rect }) => {
-    // From Changes the reader has to mount. On a phone it already
-    // exists, and queues the jump until its panel has a size again.
-    if (!pdf.current) flushSync(() => setMode('pdf'));
-    pdf.current?.showPlace(page, rect);
+  }, show: note => void show(note), showSource: place => {
+    if (pdf.current) pdf.current.showPlace(place.page, place.rect);
+    else if (build?.key) {
+      pendingSource.current = { key: build.key, place };
+      setMode('pdf');
+    }
     if (phone()) setView('pdf');
   } }));
   async function closeReadingNotes() {
@@ -1064,7 +1075,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
           noteActions={pdfNoteActions(actions)}
           history={actions.history} onOpenTask={onOpenTask}
           onSource={isPhone ? undefined : lines => { showPanel('source'); source.reveal(build.document!, lines, []); }}/>
-        : build?.key ? <Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending}
+        : build?.key ? <Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={attachPdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending}
           inFlightMarks={data?.inFlightMarks} onOpenTask={onOpenTask} margin={evidence.length && evidenceActions ? page => <PaperEvidence marks={evidence.filter(mark => mark.page === page)} actions={evidenceActions} focus={shownEvidence}/> : undefined}
           anchorApi={(action, body) => api(`/projects/${project.id}/manuscript/anchors${action === 'resolve' ? '/resolve' : ''}`, body)}
           history={actions.history} noteActions={pdfNoteActions(actions)} onDeselect={() => setActive('')}
