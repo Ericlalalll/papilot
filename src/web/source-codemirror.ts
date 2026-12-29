@@ -6,7 +6,7 @@ import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Chunk } from '@codemirror/merge';
 import { tags } from '@lezer/highlight';
-import type { SourceCompletionContext } from '../shared.ts';
+import type { ProjectSearchHit, SourceCompletionContext } from '../shared.ts';
 import { personHue } from './overleaf-presence.ts';
 import { editorFontSize, onEditorFontSize } from './editor-font.ts';
 import {
@@ -627,14 +627,17 @@ export class SourceCodeEditor {
    *  their start (or at `word`, characters picked within them) and, with
    *  `mark`, highlights them (or the `marks` within them) and the word until
    *  the text changes. */
-  reveal([from, to]: [number, number], { mark = false, caret = true, marks, word, smooth = false }: { mark?: boolean; caret?: boolean; marks?: [number, number][]; word?: [number, number]; smooth?: boolean } = {}) {
+  reveal([from, to]: [number, number], { mark = false, caret = true, marks, word, hit, smooth = false }: { mark?: boolean; caret?: boolean; marks?: [number, number][]; word?: [number, number]; hit?: ProjectSearchHit; smooth?: boolean } = {}) {
     const view = this.view, doc = view.state.doc, first = doc.line(Math.min(Math.max(from, 0), doc.lines - 1) + 1);
-    const picked = word && word[1] <= doc.length ? word : undefined, at = picked ? picked[0] : first.from;
+    const picked = word && word[1] <= doc.length ? word : undefined;
+    // A restored draft or a newer file may no longer match the search result.
+    const found = hit && hit.file === this.fileName && hit.line === first.number - 1 && hit.column >= 0 && first.text.startsWith(hit.match, hit.column);
+    const at = found ? first.from + hit.column : picked?.[0] ?? first.from;
     const margin = Math.round(view.scrollDOM.clientHeight / 3);
     this.silent = true;
     try {
       view.dispatch({
-        ...(caret ? { selection: { anchor: at } } : {}),
+        ...(caret ? { selection: { anchor: at, head: found ? at + hit.match.length : at } } : {}),
         effects: [setFocus.of({ lines: mark ? marks ?? [[from, Math.max(to, from + 1)]] : [], word: mark ? picked : undefined }),
           ...(smooth ? [] : [EditorView.scrollIntoView(at, { y: 'start', yMargin: margin })])],
       });
